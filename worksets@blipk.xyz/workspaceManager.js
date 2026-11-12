@@ -29,7 +29,6 @@ import Gio from "gi://Gio"
 import GLib from "gi://GLib"
 import Shell from "gi://Shell"
 import Clutter from "gi://Clutter"
-import Meta from "gi://Meta"
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js"
 // import * as workspace from "resource:///org/gnome/shell/ui/workspace.js"
@@ -81,7 +80,8 @@ export class WorkspaceManager {
     }
     /**
      * Switches to the next workspace with windows in the scroll direction, for Shift + scroll.
-     * Same as WindowManager.handleWorkspaceScroll(), but skips the workspaces without windows.
+     * Same as WindowManager.handleWorkspaceScroll(), but skips the workspaces without windows,
+     * and goes around from the last workspace to the first one.
      * @param {object} wm - Main.wm
      * @param {Clutter.Event} event - The scroll event
      * @param {Function} originalMethod - The original WindowManager.handleWorkspaceScroll()
@@ -91,31 +91,27 @@ export class WorkspaceManager {
         try {
             if ( !wm._canScroll ) return Clutter.EVENT_PROPAGATE
 
-            const vertical = Me.gWorkspaceManager.layout_rows === -1
+            // Step in workspace indexes: up is the previous workspace, as in handleWorkspaceScroll()
             const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL
-            const backward = vertical ? Meta.MotionDirection.UP : ( rtl ? Meta.MotionDirection.RIGHT : Meta.MotionDirection.LEFT )
-            const forward = vertical ? Meta.MotionDirection.DOWN : ( rtl ? Meta.MotionDirection.LEFT : Meta.MotionDirection.RIGHT )
-            let motion
+            let step
             switch ( event.get_scroll_direction() ) {
-            case Clutter.ScrollDirection.UP: motion = backward; break
-            case Clutter.ScrollDirection.DOWN: motion = forward; break
-            case Clutter.ScrollDirection.LEFT: motion = Meta.MotionDirection.LEFT; break
-            case Clutter.ScrollDirection.RIGHT: motion = Meta.MotionDirection.RIGHT; break
+            case Clutter.ScrollDirection.UP: step = -1; break
+            case Clutter.ScrollDirection.DOWN: step = 1; break
+            case Clutter.ScrollDirection.LEFT: step = rtl ? 1 : -1; break
+            case Clutter.ScrollDirection.RIGHT: step = rtl ? -1 : 1; break
             default: return originalMethod.call( wm, event )
             }
 
-            let workspace = Me.gWorkspaceManager.get_active_workspace()
-            let target = null
-            for ( ;; ) {
-                const next = workspace.get_neighbor( motion )
-                if ( !next || next === workspace ) break
-                workspace = next
-                if ( this.getWorkspaceWindows( workspace.index() ).length ) {
-                    target = workspace
+            // Circular: after the last workspace with windows comes the first one, and the other way around
+            const count = Me.gWorkspaceManager.get_n_workspaces()
+            const activeIndex = Me.gWorkspaceManager.get_active_workspace_index()
+            for ( let i = 1; i < count; i++ ) {
+                const index = ( ( activeIndex + step * i ) % count + count ) % count
+                if ( this.getWorkspaceWindows( index ).length ) {
+                    wm.actionMoveWorkspace( Me.gWorkspaceManager.get_workspace_by_index( index ) )
                     break
                 }
             }
-            if ( target ) wm.actionMoveWorkspace( target )
 
             // Same throttle as WindowManager.handleWorkspaceScroll()
             wm._canScroll = false
