@@ -27,8 +27,9 @@
 // External imports
 import Gio from "gi://Gio"
 import GLib from "gi://GLib"
-// import Meta from "gi://Meta"
 import Shell from "gi://Shell"
+import Clutter from "gi://Clutter"
+import Meta from "gi://Meta"
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js"
 // import * as workspace from "resource:///org/gnome/shell/ui/workspace.js"
@@ -46,6 +47,19 @@ export class WorkspaceManager {
             this.signals = new utils.SignalHandler()
             this.signals.add( global.window_manager, "switch-workspace", this._activeWorkspaceChanged.bind( this ) )
 
+            // Shift + scroll on the workspace dots of the top bar skips the workspaces without windows
+            this.injectionHandler = new utils.InjectionHandler()
+            this.injectionHandler.add(
+                Main.wm, "handleWorkspaceScroll",
+                ( originalMethod ) =>
+                    function handleWorkspaceScroll( event ) {
+                        if ( event.type() === Clutter.EventType.SCROLL &&
+                            ( event.get_state() & Clutter.ModifierType.SHIFT_MASK ) )
+                            return Me.workspaceManager._handleShiftWorkspaceScroll( this, event, originalMethod )
+                        return originalMethod.call( this, event )
+                    }
+            )
+
             this.loadDefaults = true
             this.noUpdate = false
 
@@ -59,8 +73,61 @@ export class WorkspaceManager {
         try {
             this.switchToWorkspace( 0 )
             this._workspaceUpdate( true )
+            this.injectionHandler.destroy()
             this.signals.destroy()
+            // The scroll throttle time-out may have been removed with the signals
+            Main.wm._canScroll = true
         } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Switches to the next workspace with windows in the scroll direction, for Shift + scroll.
+     * Same as WindowManager.handleWorkspaceScroll(), but skips the workspaces without windows.
+     * @param {object} wm - Main.wm
+     * @param {Clutter.Event} event - The scroll event
+     * @param {Function} originalMethod - The original WindowManager.handleWorkspaceScroll()
+     * @returns {boolean} Clutter.EVENT_STOP or Clutter.EVENT_PROPAGATE
+     */
+    _handleShiftWorkspaceScroll( wm, event, originalMethod ) {
+        try {
+            if ( !wm._canScroll ) return Clutter.EVENT_PROPAGATE
+
+            const vertical = Me.gWorkspaceManager.layout_rows === -1
+            const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL
+            const backward = vertical ? Meta.MotionDirection.UP : ( rtl ? Meta.MotionDirection.RIGHT : Meta.MotionDirection.LEFT )
+            const forward = vertical ? Meta.MotionDirection.DOWN : ( rtl ? Meta.MotionDirection.LEFT : Meta.MotionDirection.RIGHT )
+            let motion
+            switch ( event.get_scroll_direction() ) {
+            case Clutter.ScrollDirection.UP: motion = backward; break
+            case Clutter.ScrollDirection.DOWN: motion = forward; break
+            case Clutter.ScrollDirection.LEFT: motion = Meta.MotionDirection.LEFT; break
+            case Clutter.ScrollDirection.RIGHT: motion = Meta.MotionDirection.RIGHT; break
+            default: return originalMethod.call( wm, event )
+            }
+
+            let workspace = Me.gWorkspaceManager.get_active_workspace()
+            let target = null
+            for ( ;; ) {
+                const next = workspace.get_neighbor( motion )
+                if ( !next || next === workspace ) break
+                workspace = next
+                if ( this.getWorkspaceWindows( workspace.index() ).length ) {
+                    target = workspace
+                    break
+                }
+            }
+            if ( target ) wm.actionMoveWorkspace( target )
+
+            // Same throttle as WindowManager.handleWorkspaceScroll()
+            wm._canScroll = false
+            this.signals.add( GLib.timeout_add( GLib.PRIORITY_DEFAULT, 150, () => {
+                wm._canScroll = true
+                return GLib.SOURCE_REMOVE
+            } ) )
+            return Clutter.EVENT_STOP
+        } catch ( e ) {
+            dev.log( e )
+            return originalMethod.call( wm, event )
+        }
     }
     _workspaceUpdate( destroyClean = false ) {
         if ( this.noUpdate ) return
@@ -157,7 +224,7 @@ export class WorkspaceManager {
     }
     getWorkspaceWindows( workspaceIndex ) {
         try {
-            if ( utils.isEmpty( workspaceIndex ) ) workspaceIndex = Me.gWorkspaceManager.get_active_workspace_index()
+            if ( workspaceIndex === undefined || workspaceIndex === null ) workspaceIndex = Me.gWorkspaceManager.get_active_workspace_index()
 
             const workspace = Me.gWorkspaceManager.get_workspace_by_index( workspaceIndex )
             const windows = workspace
@@ -242,7 +309,7 @@ export class WorkspaceManager {
     }
     getWorkspaceAppIds( workspaceIndex, excludeFavorites = true ) {
         try {
-            if ( utils.isEmpty( workspaceIndex ) ) workspaceIndex = Me.gWorkspaceManager.get_active_workspace_index()
+            if ( workspaceIndex === undefined || workspaceIndex === null ) workspaceIndex = Me.gWorkspaceManager.get_active_workspace_index()
 
             const windowTracker = Shell.WindowTracker.get_default()
             const windows = this.getWorkspaceWindows( workspaceIndex )
