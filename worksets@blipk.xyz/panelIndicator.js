@@ -85,6 +85,7 @@ export var WorksetsIndicator = GObject.registerClass( {
                         pm.destroy()
                     } )
                     Me.worksetsIndicator.popUpMenus = []
+                    Me.worksetsIndicator._updateDetailsPanel()
                     Me.worksetsIndicator.optionsMenuItem.show()
                 } catch ( e ) { dev.log( e ) }
             } )
@@ -361,6 +362,49 @@ export var WorksetsIndicator = GObject.registerClass( {
                 this.menu.addMenuItem( this.viewSection )
             }
 
+            this._buildDetailsPanel()
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Puts the details of a workset in a panel at the side of the menu, instead of below the menu items.
+     * The menu content and the panel are two columns in the box pointer of the menu.
+     */
+    _buildDetailsPanel() {
+        this.detailsPanel = new St.BoxLayout( {
+            ...compat.verticalBox(),
+            style_class : "popup-menu-content worksets-details-panel",
+            y_align     : Clutter.ActorAlign.START,
+            visible     : false,
+        } )
+        const columns = new St.BoxLayout( { style_class: "worksets-menu-columns" } )
+        const bin = this.menu._boxPointer.bin
+        bin.set_child( null )
+        columns.add_child( this.menu.box )
+        columns.add_child( this.detailsPanel )
+        bin.set_child( columns )
+
+        // The section stays a section of the menu, only its actor moves to the panel
+        this.menu.box.remove_child( this.viewSection.actor )
+        this.detailsPanel.add_child( this.viewSection.actor )
+    }
+    /** Shows the details panel only while it has the details of a workset. */
+    _updateDetailsPanel() {
+        try {
+            if ( !this.detailsPanel ) return
+            const visible = this.viewSection._getMenuItems().length > 0
+            if ( visible && !this.detailsPanel.visible ) {
+                // Open the panel on the side of the menu that has more space on the monitor
+                const monitor = Main.layoutManager.findMonitorForActor( this )
+                const [x] = this.get_transformed_position()
+                const [width] = this.get_transformed_size()
+                const atEnd = !monitor || x + width / 2 < monitor.x + monitor.width / 2
+                const columns = this.detailsPanel.get_parent()
+                if ( atEnd ) columns.set_child_above_sibling( this.detailsPanel, this.menu.box )
+                else columns.set_child_below_sibling( this.detailsPanel, this.menu.box )
+                this.detailsPanel.remove_style_class_name( atEnd ? "worksets-details-panel-start" : "worksets-details-panel-end" )
+                this.detailsPanel.add_style_class_name( atEnd ? "worksets-details-panel-end" : "worksets-details-panel-start" )
+            }
+            this.detailsPanel.visible = visible
         } catch ( e ) { dev.log( e ) }
     }
     //This is run periodically via _refreshMenu()
@@ -561,6 +605,7 @@ export var WorksetsIndicator = GObject.registerClass( {
             Me.worksetsIndicator.popUpMenus.forEach( wspopupMenu => {
                 if ( wspopupMenu.menuItem.worksetPopupMenu ) wspopupMenu.menuItem.worksetPopupMenu.menu.bye( true )
                 wspopupMenu.menuItem.isShowing = false
+                wspopupMenu.menuItem.remove_style_pseudo_class( "checked" )
                 wspopupMenu.menuItem._triangle.ease( {
                     rotation_angle_z : 0,
                     duration         : 250,
@@ -579,6 +624,7 @@ export var WorksetsIndicator = GObject.registerClass( {
                     Me.worksetsIndicator.popUpMenus.forEach( wspopupMenu => {
                         //Main.uiGroup.remove_child(wspopupMenu.actor);
                         wspopupMenu.menuItem.isShowing = false
+                        wspopupMenu.menuItem.remove_style_pseudo_class( "checked" )
                         wspopupMenu.menuItem._triangle.ease( {
                             rotation_angle_z : 0,
                             duration         : 250,
@@ -586,7 +632,11 @@ export var WorksetsIndicator = GObject.registerClass( {
                         } )
                         if ( pass ) menuItem.worksetPopupMenu.menu.close( compat.menuAnimation() )
                         // Wait for the close animation
-                        Me.worksetsIndicator.signals.add( GLib.timeout_add( null, 100, function () { wspopupMenu.destroy(); return false } ) )
+                        Me.worksetsIndicator.signals.add( GLib.timeout_add( null, 100, function () {
+                            wspopupMenu.destroy()
+                            Me.worksetsIndicator._updateDetailsPanel()
+                            return false
+                        } ) )
                         wspopupMenu.menuItem.worksetPopupMenu = null
                     }, this )
 
@@ -872,17 +922,12 @@ export var WorksetsIndicator = GObject.registerClass( {
                     mode             : Clutter.AnimationMode.EASE_OUT_EXPO,
                 } )
             } else {
-                let angle = ( Me.gExtensions.dash2panelSettings() && Me.gExtensions.dash2panelActive() )
-                    ? -90 : 90
-                menuItem._triangle.ease( {
-                    rotation_angle_z : angle,
-                    duration         : 250,
-                    mode             : Clutter.AnimationMode.EASE_OUT_EXPO,
-                } )
+                // The details open at the side, where the triangle of the menu item points
+                menuItem.add_style_pseudo_class( "checked" )
                 menuItem.isShowing = true
+                this._updateDetailsPanel()
                 viewArea.open( compat.menuAnimation() )
                 menuItem.worksetPopupMenu.show()
-                this.optionsMenuItem.hide()
             }
         } catch ( e ) { dev.log( e ) }
     }

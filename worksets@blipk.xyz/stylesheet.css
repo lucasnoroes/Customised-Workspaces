@@ -171,3 +171,14 @@ entry:indeterminate {
     font-weight: bold;
     padding: 0 8px;
 }
+
+.worksets-details-panel {
+    min-width: 22em;
+    max-width: 28em;
+}
+.worksets-details-panel-end {
+    margin-left: 6px;
+}
+.worksets-details-panel-start {
+    margin-right: 6px;
+}
