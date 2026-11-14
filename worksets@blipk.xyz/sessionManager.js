@@ -532,6 +532,9 @@ export class SessionManager {
 
             if ( utils.isEmpty( this.activeSession ) ) return false
 
+            // Each change of the environments is saved, so this keeps the panel label current
+            Me.workspaceManager?.updateWorksetLabel()
+
             // Compute hash of current in-memory state
             const newHash = this._computeSessionHash()
 

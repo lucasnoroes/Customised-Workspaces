@@ -27,6 +27,7 @@
 // External imports
 import Gio from "gi://Gio"
 import GLib from "gi://GLib"
+import St from "gi://St"
 import Shell from "gi://Shell"
 import Clutter from "gi://Clutter"
 
@@ -62,6 +63,8 @@ export class WorkspaceManager {
             this.loadDefaults = true
             this.noUpdate = false
 
+            this._createWorksetLabel()
+
             this.activateIsolater( true )
             this._workspaceUpdate()
             this.loadDefaultWorksets()
@@ -74,8 +77,39 @@ export class WorkspaceManager {
             this._workspaceUpdate( true )
             this.injectionHandler.destroy()
             this.signals.destroy()
+            this.worksetLabel?.destroy()
+            this.worksetLabel = null
             // The scroll throttle time-out may have been removed with the signals
             Main.wm._canScroll = true
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Adds the label with the name of the environment of the active workspace,
+     * next to the workspace dots of the top bar.
+     */
+    _createWorksetLabel() {
+        try {
+            this.worksetLabel = new St.Label( {
+                style_class : "worksets-workspace-label",
+                y_align     : Clutter.ActorAlign.CENTER,
+                visible     : false,
+            } )
+            const activities = Main.panel.statusArea.activities?.container
+            if ( activities?.get_parent() === Main.panel._leftBox )
+                Main.panel._leftBox.insert_child_above( this.worksetLabel, activities )
+            else
+                Main.panel._leftBox.insert_child_at_index( this.worksetLabel, 0 )
+            this.updateWorksetLabel()
+        } catch ( e ) { dev.log( e ) }
+    }
+    /** Shows the name of the environment of the active workspace, or hides the label when it has none. */
+    updateWorksetLabel() {
+        try {
+            if ( !this.worksetLabel ) return
+            const index = Me.gWorkspaceManager.get_active_workspace_index()
+            const name = Me.session.workspaceMaps["Workspace" + index]?.currentWorkset ?? ""
+            this.worksetLabel.text = name
+            this.worksetLabel.visible = name !== ""
         } catch ( e ) { dev.log( e ) }
     }
     /**
@@ -180,6 +214,7 @@ export class WorkspaceManager {
     }
     _activeWorkspaceChanged() {
         try {
+            this.updateWorksetLabel()
             this._workspaceUpdate()
             let foundActive = false
             //Loop through worksets and load the one which is set to current
