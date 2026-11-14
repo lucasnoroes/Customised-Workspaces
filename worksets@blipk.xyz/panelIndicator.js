@@ -439,26 +439,12 @@ export var WorksetsIndicator = GObject.registerClass( {
             )
             icon.translation_x = 3.5
 
-            //Default and currently active always up the top
-            let defaultMenuItem, activeMenuItem
-            if ( Me.session.activeSession.Default == menuItem.workset.WorksetName ) {
-                defaultMenuItem = menuItem
-                this.defaultSection.addMenuItem( menuItem, 0 )
-            } else if ( Me.workspaceManager.activeWorksetName == menuItem.workset.WorksetName ) {
-                activeMenuItem = menuItem
-                this.defaultSection.addMenuItem( menuItem, 0 )
-            } else {
-                if ( activeIndex > -1 ) {
-                    this.favoritesSection.addMenuItem( menuItem, 0 )
-                } else {
-                    this.historySection.addMenuItem( menuItem, 0 )
-                }
-            }
-
-            if ( activeMenuItem )
-                this.defaultSection.moveMenuItem( activeMenuItem, 1 )
-            if ( defaultMenuItem )
-                this.defaultSection.moveMenuItem( defaultMenuItem, 0 )
+            // Engaged worksets follow the workspace order (same as the workspace dots),
+            // the rest come after in their stored order. _refreshMenu() adds them sorted.
+            if ( activeIndex > -1 )
+                this.favoritesSection.addMenuItem( menuItem )
+            else
+                this.historySection.addMenuItem( menuItem )
         } catch ( e ) { dev.log( e ) }
     }
     _worksetSubMenuRefresh( menuItem ) {
@@ -810,9 +796,14 @@ export var WorksetsIndicator = GObject.registerClass( {
             //Remove all and re-add with any changes
             if ( !utils.isEmpty( Me.session.activeSession ) ) {
                 this._worksetMenuItemsRemoveAll()
-                Me.session.Worksets.forEach( ( workset, index ) => {
-                    this._addWorksetMenuItemEntry( workset, index )
-                }, this )
+                Me.session.Worksets
+                    .map( ( workset, index ) => ( { workset, index, wsIndex: Me.session.getWorksetActiveIndex( workset ) } ) )
+                    .sort( ( a, b ) => {
+                        const aw = a.wsIndex > -1 ? a.wsIndex : Infinity
+                        const bw = b.wsIndex > -1 ? b.wsIndex : Infinity
+                        return aw === bw ? a.index - b.index : aw - bw
+                    } )
+                    .forEach( ( { workset, index } ) => this._addWorksetMenuItemEntry( workset, index ) )
             }
         } catch ( e ) { dev.log( e ) }
     }
