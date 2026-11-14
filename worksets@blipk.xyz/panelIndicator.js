@@ -428,6 +428,7 @@ export var WorksetsIndicator = GObject.registerClass( {
             //if (activeIndex > -1) {
             let ornamentIcon = new St.BoxLayout( {} )
             menuItem.replace_child( menuItem._ornamentIcon, ornamentIcon )
+            ornamentIcon.add_child( this._createDragHandle( menuItem, activeIndex > -1 ) )
             let icon = uiUtils.createIconButton(
                 ornamentIcon, iconOpenHere_nameuri,
                 () => {
@@ -445,6 +446,110 @@ export var WorksetsIndicator = GObject.registerClass( {
                 this.favoritesSection.addMenuItem( menuItem )
             else
                 this.historySection.addMenuItem( menuItem )
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Makes the handle that drags an engaged workset to another position, to move its workspace.
+     * Worksets that are not engaged get an empty handle, so that all the names stay aligned.
+     * @param {PopupSubMenuMenuItem} menuItem - The menu item of the workset
+     * @param {boolean} draggable - True when the workset is engaged on a workspace
+     * @returns {St.Icon} The handle
+     */
+    _createDragHandle( menuItem, draggable ) {
+        const handle = new St.Icon( {
+            icon_name   : "list-drag-handle-symbolic",
+            style_class : "worksets-drag-handle",
+            reactive    : draggable,
+            track_hover : draggable,
+            opacity     : draggable ? 255 : 0,
+            y_align     : Clutter.ActorAlign.CENTER,
+        } )
+        if ( !draggable ) return handle
+
+        uiUtils.createTooltip( handle, { msg: "Drag to move the workspace of '" + menuItem.workset.WorksetName + "'" } )
+        handle.connect( "button-press-event", ( actor, event ) => {
+            if ( event.get_button() !== Clutter.BUTTON_PRIMARY ) return Clutter.EVENT_PROPAGATE
+            this._startWorksetDrag( menuItem, handle )
+            return Clutter.EVENT_STOP
+        } )
+        handle.connect( "motion-event", ( actor, event ) => {
+            if ( !this._worksetDrag ) return Clutter.EVENT_PROPAGATE
+            this._moveWorksetDrag( event.get_coords()[1] )
+            return Clutter.EVENT_STOP
+        } )
+        handle.connect( "button-release-event", () => {
+            if ( !this._worksetDrag ) return Clutter.EVENT_PROPAGATE
+            this._endWorksetDrag( false )
+            return Clutter.EVENT_STOP
+        } )
+        handle.connect( "key-press-event", ( actor, event ) => {
+            if ( !this._worksetDrag || event.get_key_symbol() !== Clutter.KEY_Escape ) return Clutter.EVENT_PROPAGATE
+            this._endWorksetDrag( true )
+            return Clutter.EVENT_STOP
+        } )
+        handle.connect( "destroy", () => {
+            if ( this._worksetDrag?.handle === handle ) this._endWorksetDrag( true )
+        } )
+        return handle
+    }
+    _startWorksetDrag( menuItem, handle ) {
+        try {
+            if ( this._worksetDrag ) this._endWorksetDrag( true )
+            this._worksetDrag = {
+                menuItem,
+                handle,
+                startOrder : this.favoritesSection._getMenuItems(),
+                grab       : global.stage.grab( handle ),
+            }
+            menuItem.add_style_pseudo_class( "checked" )
+            menuItem.opacity = 180
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Moves the dragged menu item to the position under the pointer.
+     * @param {number} pointerY - Pointer position on the stage
+     */
+    _moveWorksetDrag( pointerY ) {
+        try {
+            const { menuItem } = this._worksetDrag
+            const others = this.favoritesSection._getMenuItems().filter( item => item !== menuItem )
+            const position = others.filter( item => {
+                const [, y] = item.get_transformed_position()
+                const [, height] = item.get_transformed_size()
+                return y + height / 2 < pointerY
+            } ).length
+            if ( this.favoritesSection._getMenuItems().indexOf( menuItem ) !== position )
+                this.favoritesSection.moveMenuItem( menuItem, position )
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Ends the drag, and moves the workspace of the dragged workset to its new position.
+     * @param {boolean} cancel - True to put the menu item back without moving the workspace
+     */
+    _endWorksetDrag( cancel ) {
+        const drag = this._worksetDrag
+        if ( !drag ) return
+        this._worksetDrag = null
+        try {
+            drag.grab.dismiss()
+            const { menuItem, startOrder } = drag
+            if ( !menuItem.get_parent() ) return
+            menuItem.remove_style_pseudo_class( "checked" )
+            menuItem.opacity = 255
+
+            const position = this.favoritesSection._getMenuItems().indexOf( menuItem )
+            if ( cancel ) {
+                this.favoritesSection.moveMenuItem( menuItem, startOrder.indexOf( menuItem ) )
+                return
+            }
+            if ( position < 0 || position === startOrder.indexOf( menuItem ) ) return
+
+            // The menu items are in workspace order: take the workspace that had this position
+            const fromIndex = Me.session.getWorksetActiveIndex( menuItem.workset )
+            const toIndex = Me.session.getWorksetActiveIndex( startOrder[position].workset )
+            Me.workspaceManager.reorderWorkspace( fromIndex, toIndex )
+            this._refreshMenu()
+            Me.workspaceViewManager.refreshOverview()
         } catch ( e ) { dev.log( e ) }
     }
     _worksetSubMenuRefresh( menuItem ) {

@@ -359,6 +359,36 @@ export class WorkspaceManager {
         } catch ( e ) { dev.log( e ) }
 
     }
+    /**
+     * Moves a workspace to another position, with its windows and its environment.
+     * The workspace maps move with the workspaces, so each environment stays on its workspace.
+     * @param {number} fromIndex - Index of the workspace to move
+     * @param {number} toIndex - Index of the workspace after the move
+     */
+    reorderWorkspace( fromIndex, toIndex ) {
+        try {
+            const count = Me.gWorkspaceManager.get_n_workspaces()
+            if ( fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= count || toIndex >= count ) return
+
+            const maps = []
+            for ( let i = 0; i < count; i++ )
+                maps.push( Me.session.workspaceMaps["Workspace" + i] ?? { defaultWorkset: "", currentWorkset: "" } )
+            const [movedMap] = maps.splice( fromIndex, 1 )
+            maps.splice( toIndex, 0, movedMap )
+
+            // The maps have the old order until the reorder completes
+            this.noUpdate = true
+            try {
+                Me.gWorkspaceManager.reorder_workspace( Me.gWorkspaceManager.get_workspace_by_index( fromIndex ), toIndex )
+            } finally {
+                this.noUpdate = false
+            }
+
+            maps.forEach( ( map, i ) => { Me.session.workspaceMaps["Workspace" + i] = map } )
+            Me.session.saveSession()
+            this._workspaceUpdate()
+        } catch ( e ) { dev.log( e ) }
+    }
     _moveWindowsToWorkspace() {
         //TO DO
     }

@@ -131,6 +131,13 @@ entry:indeterminate {
 }
 
 
+.worksets-drag-handle {
+    icon-size: 14px;
+    margin-right: 4px;
+}
+.worksets-drag-handle:hover {
+    color: #3584e4;
+}
 .worksets-icon-button {
     padding: 0px;
     margin: 0px;
