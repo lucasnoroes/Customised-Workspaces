@@ -770,6 +770,16 @@ export var WorksetsIndicator = GObject.registerClass( {
             btnDarkMode.viewingDarkMode = Me.session.isDarkMode
             btnDarkMode.disconnect( btnDarkMode.leaveEvent )
 
+            uiUtils.createIconButton(
+                backgroundOtherOptionsBox, "zoom-fit-best-symbolic",
+                () => {
+                    this.menu.close()
+                    Me.session.chooseWorksetBackgroundArea( menuItem.workset, btnDarkMode.viewingDarkMode )
+                },
+                { x_expand: true, y_expand: true, x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.CENTER },
+                { msg: "Choose the area of the background to show" }
+            )
+
             const updateIcons = function () {
                 backgroundStyleOptionsBox.iconButtons.forEach( ( iconButton ) => {
                     const backgroundStyleToCompare = btnDarkMode.viewingDarkMode ?

@@ -46,6 +46,7 @@ import * as utils from "./utils.js"
 import * as uiUtils from "./lib/ui/uiUtils.js"
 import * as dialogs from "./lib/ui/dialogs.js"
 import * as colorPicker from "./lib/ui/colorPicker.js"
+import * as backgroundArea from "./lib/ui/backgroundArea.js"
 import * as fileUtils from "./fileUtils.js"
 import * as inputValidator from "./inputValidator.js"
 import * as panelIndicator from "./panelIndicator.js"
@@ -916,6 +917,71 @@ export class SessionManager {
                     } catch ( e ) { dev.log( e ) }
                 }
             )
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Lets the user choose the area of the background image of a workset that the desktop shows.
+     * The area is saved to a new image file, which becomes the background of the workset with the ZOOM style.
+     * The workset keeps the source image and the area in BackgroundArea(Dark), while its background is that file.
+     * @param {object} workset - The workset
+     * @param {boolean} darkMode - True for the dark mode background
+     */
+    chooseWorksetBackgroundArea( worksetIn, darkMode = false ) {
+        try {
+            // saveSession() replaces the workset objects, so find the workset by its name each time
+            const name = worksetIn.WorksetName
+            const findWorkset = () => this.Worksets.find( w => w.WorksetName === name )
+            const workset = findWorkset()
+            if ( !workset ) return
+            const imageKey = darkMode ? "BackgroundImageDark" : "BackgroundImage"
+            const styleKey = darkMode ? "BackgroundStyleDark" : "BackgroundStyle"
+            const areaKey = darkMode ? "BackgroundAreaDark" : "BackgroundArea"
+            const modeText = darkMode ? "Dark Mode" : "Light Mode"
+
+            // The saved area applies only while the background is the file of that area
+            const current = fileUtils.uriToPath( workset[imageKey] || "" )
+            const saved = workset[areaKey]?.path === current ? workset[areaKey] : null
+            const source = saved ? saved.source : current
+            if ( !source ) {
+                uiUtils.showUserNotification( "Choose a background image for '" + workset.WorksetName + "' first (" + modeText + ")" )
+                return
+            }
+
+            const aspect = backgroundArea.monitorAspect()
+            const opened = backgroundArea.chooseArea(
+                source, aspect, saved?.area ?? null,
+                "Background area of '" + workset.WorksetName + "' (" + modeText + ")",
+                ( area ) => {
+                    try {
+                        const destDir = GLib.build_filenamev( [fileUtils.CONF_DIR(), "background-areas"] )
+                        const path = backgroundArea.saveArea( source, area, aspect, destDir )
+
+                        // Remove the file of the previous area
+                        if ( saved?.path && GLib.path_get_dirname( saved.path ) === destDir ) {
+                            try {
+                                Gio.File.new_for_path( saved.path ).delete( null )
+                            } catch ( e ) { dev.log( e ) }
+                        }
+
+                        const target = findWorkset()
+                        if ( !target ) return
+                        target[imageKey] = path
+                        target[styleKey] = "ZOOM"
+                        target[areaKey] = { source, path, area }
+                        this.saveSession()
+
+                        const displayed = Me.workspaceManager.activeWorksetName == name ||
+                            ( Me.workspaceManager.activeWorksetName == "" && this.activeSession.Default == name )
+                        if ( displayed ) this.setBackground( path, "ZOOM", darkMode )
+                        if ( Me.workspaceViewManager ) Me.workspaceViewManager.refreshOverview()
+                        uiUtils.showUserNotification( "Background area changed (" + modeText + ")" )
+                    } catch ( e ) {
+                        dev.log( e )
+                        uiUtils.showUserNotification( "Could not save the background area" )
+                    }
+                }
+            )
+            if ( !opened ) uiUtils.showUserNotification( "Could not open the background image of '" + workset.WorksetName + "'" )
         } catch ( e ) { dev.log( e ) }
     }
     newSession( fromEnvironment = false, backup = false ) {

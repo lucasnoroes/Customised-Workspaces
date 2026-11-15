@@ -209,3 +209,22 @@ entry:indeterminate {
 .worksets-color-clear {
     margin-top: 8px;
 }
+
+.worksets-area-dialog {
+    padding: 12px;
+}
+.worksets-area-title {
+    font-weight: bold;
+    font-size: 1.1em;
+}
+.worksets-area-hint {
+    margin-bottom: 12px;
+    color: #9a9996;
+}
+.worksets-area-dim {
+    background-color: rgba(0, 0, 0, 0.6);
+}
+.worksets-area-frame {
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 2px 0 rgba(0, 0, 0, 0.8);
+}

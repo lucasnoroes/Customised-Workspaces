@@ -83,7 +83,9 @@ const WORKSET_ALLOWED_KEYS = new Set( [
     "BackgroundStyle",
     "BackgroundStyleDark",
     "FavApps",
-    "LabelColor"
+    "LabelColor",
+    "BackgroundArea",
+    "BackgroundAreaDark"
 ] )
 const FAVAPP_ALLOWED_KEYS = new Set( ["name", "displayName", "icon", "exec"] )
 const BOOLEAN_OPTION_KEYS = [
@@ -195,6 +197,29 @@ export class InputValidator {
      */
     static isValidLabelColor ( color ) {
         return typeof color === "string" && LABEL_COLOR_PATTERN.test( color )
+    }
+
+    /**
+     * Checks the area of a background image that a workset shows (see lib/ui/backgroundArea.js).
+     * @param {object} value - { source, path, area: { x, y, width } }
+     * @param {string} fieldName - Name of the property, for the log
+     * @returns {object|null} The checked value, or null when it is not valid
+     */
+    static validateBackgroundArea ( value, fieldName = "BackgroundArea" ) {
+        if ( value === null || value === undefined ) return null
+        if ( typeof value !== "object" || Array.isArray( value ) ) {
+            dev.alwaysLog( `InputValidator: '${fieldName}' is not an object, removing` )
+            return null
+        }
+        const source = InputValidator.validateImagePath( value.source || "", fieldName + ".source" )
+        const path = InputValidator.validateImagePath( value.path || "", fieldName + ".path" )
+        const area = value.area ?? {}
+        const isFraction = ( n ) => typeof n === "number" && Number.isFinite( n ) && n >= 0 && n <= 1
+        if ( !source || !path || !isFraction( area.x ) || !isFraction( area.y ) || !isFraction( area.width ) || area.width === 0 ) {
+            dev.alwaysLog( `InputValidator: '${fieldName}' is not valid, removing` )
+            return null
+        }
+        return { source, path, area: { x: area.x, y: area.y, width: area.width } }
     }
 
     // --- Workset Name Validation (S3) ---
@@ -481,6 +506,10 @@ export class InputValidator {
         sanitized.FavApps = Array.isArray( workset.FavApps )
             ? InputValidator.validateFavAppsArray( workset.FavApps )
             : []
+
+        // Background areas -- optional
+        sanitized.BackgroundArea = InputValidator.validateBackgroundArea( workset.BackgroundArea, "BackgroundArea" )
+        sanitized.BackgroundAreaDark = InputValidator.validateBackgroundArea( workset.BackgroundAreaDark, "BackgroundAreaDark" )
 
         // LabelColor -- optional
         sanitized.LabelColor = InputValidator.isValidLabelColor( workset.LabelColor )
