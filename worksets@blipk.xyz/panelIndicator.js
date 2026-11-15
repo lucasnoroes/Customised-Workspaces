@@ -428,10 +428,6 @@ export var WorksetsIndicator = GObject.registerClass( {
 
             // The default, edit and engage buttons are in the details panel, see _addWorksetDetailsButtons()
             let activeIndex = Me.session.getWorksetActiveIndex( menuItem.workset )
-            let iconOpenHere_nameuri = ( activeIndex > -1 ) ? "view-reveal-symbolic" : "go-jump-symbolic"
-            let viewOpenMessage = ( activeIndex > -1 )
-                ? "Switch to '" + menuItem.workset.WorksetName + "'"
-                : "Load '" + menuItem.workset.WorksetName + "' in this workspace"
 
             //Decorate with indicator if active
             menuItem.favAppsMenuItems = []
@@ -440,16 +436,6 @@ export var WorksetsIndicator = GObject.registerClass( {
             let ornamentIcon = new St.BoxLayout( {} )
             menuItem.replace_child( menuItem._ornamentIcon, ornamentIcon )
             ornamentIcon.add_child( this._createDragHandle( menuItem, activeIndex > -1 ) )
-            let icon = uiUtils.createIconButton(
-                ornamentIcon, iconOpenHere_nameuri,
-                () => {
-                    Me.session.displayWorkset( menuItem.workset )
-                    this._refreshMenu()
-                    Me.workspaceViewManager.refreshOverview()
-                },
-                { icon_size: 14 }, { msg: viewOpenMessage }
-            )
-            icon.translation_x = 3.5
 
             // Engaged worksets follow the workspace order (same as the workspace dots),
             // the rest come after in their stored order. _refreshMenu() adds them sorted.
