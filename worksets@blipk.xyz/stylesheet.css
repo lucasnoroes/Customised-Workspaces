@@ -238,3 +238,15 @@ entry:indeterminate {
     font-size: 0.85em;
     padding: 1px 4px;
 }
+
+/* Number of windows at the top left corner of the overview thumbnails */
+.worksets-thumbnail-badge {
+    min-width: 16px;
+    height: 16px;
+    border-radius: 9px;
+    background-color: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.3);
+    color: #000000;
+    font-size: 10px;
+    font-weight: bold;
+}

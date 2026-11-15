@@ -55,6 +55,8 @@ import * as worksetBackgrounds from "./worksetBackgrounds.js"
 const THUMBNAIL_LABEL_GAP = 4
 // Style class of the thumbnails box that leaves room below the thumbnails for their labels
 const THUMBNAILS_WITH_LABELS_CLASS = "worksets-thumbnails-with-labels"
+const EMPTY_THUMBNAIL_OPACITY = 90 // Opacity (0 to 255) of the thumbnails of workspaces without windows
+const THUMBNAIL_BADGE_MARGIN = 3 // Distance of the window count badge from the corner of the thumbnail
 const THUMBNAIL_SCALE_FACTOR = 2 // Thumbnails are this many times the GNOME size
 const THUMBNAIL_LABELS_SPACE = 26 // Room below the thumbnails for their labels, as in the stylesheet
 
@@ -281,7 +283,10 @@ export class WorkspaceViewManager {
             // Remove everything that the extension added to GNOME actors, and put the GNOME wallpapers back
             this.clearWorksetBackgrounds()
             this.backgrounds.destroy()
-            this.thumbnailBoxes.forEach( thumbnailBox => this._removeThumbnailLabel( thumbnailBox ) )
+            this.thumbnailBoxes.forEach( thumbnailBox => {
+                this._removeThumbnailLabel( thumbnailBox )
+                this._untrackThumbnailWindows( thumbnailBox )
+            } )
             this.thumbnailsBox?.remove_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
             this._stopCenteringThumbnails()
             if ( this.thumbnailsBox ) {
@@ -440,6 +445,7 @@ export class WorkspaceViewManager {
                         this.backgrounds.removeOwnActor( thumbnailBox )
                     }
 
+                    this._trackThumbnailWindows( thumbnailBox )
                     this.updateOverlay( overviewState, thumbnailBox._workset, i )
                 } )
 
@@ -540,6 +546,56 @@ export class WorkspaceViewManager {
         if ( box ) box.translation_x = 0
         this._thumbnailsAllocationId = 0
         this._centeredThumbnailsBox = null
+    }
+
+    /**
+     * Follows the windows of the workspace of a thumbnail, for its window count badge and its opacity.
+     * @param {WorkspaceThumbnail} thumbnailBox - The thumbnail
+     */
+    _trackThumbnailWindows( thumbnailBox ) {
+        const metaWorkspace = thumbnailBox.metaWorkspace
+        if ( !metaWorkspace ) return
+        if ( !thumbnailBox._worksetWindowSignals ) {
+            const update = () => this._updateThumbnailWindows( thumbnailBox )
+            thumbnailBox._worksetWindowSignals = [
+                metaWorkspace.connect( "window-added", update ),
+                metaWorkspace.connect( "window-removed", update ),
+            ]
+            thumbnailBox._worksetDestroyId = thumbnailBox.connect( "destroy", () => this._untrackThumbnailWindows( thumbnailBox, true ) )
+        }
+        this._updateThumbnailWindows( thumbnailBox )
+    }
+    /**
+     * Shows the number of windows of the workspace in a badge at the top left corner of the thumbnail,
+     * and makes the thumbnail translucent when there are none.
+     * @param {WorkspaceThumbnail} thumbnailBox - The thumbnail
+     */
+    _updateThumbnailWindows( thumbnailBox ) {
+        try {
+            const count = thumbnailBox.metaWorkspace.list_windows()
+                .filter( w => !w.is_skip_taskbar() && !w.is_on_all_workspaces() ).length
+            thumbnailBox._viewport.opacity = count ? 255 : EMPTY_THUMBNAIL_OPACITY
+
+            if ( !thumbnailBox._worksetBadge ) {
+                const label = new St.Label( { x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER } )
+                thumbnailBox._worksetBadge = new St.Bin( { style_class: "worksets-thumbnail-badge", child: label } )
+                thumbnailBox._worksetBadge.set_position( THUMBNAIL_BADGE_MARGIN, THUMBNAIL_BADGE_MARGIN )
+                thumbnailBox.add_child( thumbnailBox._worksetBadge )
+            }
+            thumbnailBox._worksetBadge.child.text = String( count )
+            thumbnailBox._worksetBadge.visible = count > 0
+        } catch ( e ) { dev.log( e ) }
+    }
+    _untrackThumbnailWindows( thumbnailBox, destroyed = false ) {
+        for ( const id of thumbnailBox._worksetWindowSignals ?? [] )
+            thumbnailBox.metaWorkspace?.disconnect( id )
+        thumbnailBox._worksetWindowSignals = null
+        if ( destroyed ) return
+        if ( thumbnailBox._worksetDestroyId ) thumbnailBox.disconnect( thumbnailBox._worksetDestroyId )
+        thumbnailBox._worksetDestroyId = 0
+        if ( thumbnailBox._viewport ) thumbnailBox._viewport.opacity = 255
+        thumbnailBox._worksetBadge?.destroy()
+        thumbnailBox._worksetBadge = null
     }
 
     _removeThumbnailLabel( thumbnailBox ) {
