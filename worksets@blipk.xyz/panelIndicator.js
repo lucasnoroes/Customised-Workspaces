@@ -96,7 +96,12 @@ export var WorksetsIndicator = GObject.registerClass( {
                 } catch ( e ) { dev.log( e ) }
             } )
 
-            Main.panel.addToStatusArea( "WorksetsIndicator", this, 1 )
+            // Before the workspace dots, see WorkspaceManager._createWorksetLabel() for the environment label after them
+            const activities = Main.panel.statusArea.activities?.container
+            if ( activities?.get_parent() === Main.panel._leftBox )
+                Main.panel.addToStatusArea( "WorksetsIndicator", this, Main.panel._leftBox.get_children().indexOf( activities ), "left" )
+            else
+                Main.panel.addToStatusArea( "WorksetsIndicator", this, 1 )
         } catch ( e ) { dev.log( e ) }
     }
     destroy() {

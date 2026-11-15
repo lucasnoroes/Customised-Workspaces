@@ -94,6 +94,7 @@ export class WorkspaceManager {
                 y_align     : Clutter.ActorAlign.CENTER,
                 visible     : false,
             } )
+            // After the workspace dots
             const activities = Main.panel.statusArea.activities?.container
             if ( activities?.get_parent() === Main.panel._leftBox )
                 Main.panel._leftBox.insert_child_above( this.worksetLabel, activities )
