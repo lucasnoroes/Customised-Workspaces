@@ -32,6 +32,7 @@ import Shell from "gi://Shell"
 import Clutter from "gi://Clutter"
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js"
+import * as workspaceSwitcherPopup from "resource:///org/gnome/shell/ui/workspaceSwitcherPopup.js"
 // import * as workspace from "resource:///org/gnome/shell/ui/workspace.js"
 
 // Internal imports
@@ -40,6 +41,9 @@ import * as dev from "./dev.js"
 import * as utils from "./utils.js"
 import * as workspaceIsolater from "./workspaceIsolater.js"
 
+// Keys that switch to the next workspace with windows, instead of the next workspace
+const SKIPPING_KEYBINDINGS = ["switch-to-workspace-left", "switch-to-workspace-right"]
+
 export class WorkspaceManager {
     constructor() {
         try {
@@ -47,18 +51,23 @@ export class WorkspaceManager {
             this.signals = new utils.SignalHandler()
             this.signals.add( global.window_manager, "switch-workspace", this._activeWorkspaceChanged.bind( this ) )
 
-            // Shift + scroll on the workspace dots of the top bar skips the workspaces without windows
+            // Scrolling skips the workspaces without windows. With Shift, it goes to the next workspace, as in GNOME
             this.injectionHandler = new utils.InjectionHandler()
             this.injectionHandler.add(
                 Main.wm, "handleWorkspaceScroll",
                 ( originalMethod ) =>
                     function handleWorkspaceScroll( event ) {
                         if ( event.type() === Clutter.EventType.SCROLL &&
-                            ( event.get_state() & Clutter.ModifierType.SHIFT_MASK ) )
-                            return Me.workspaceManager._handleShiftWorkspaceScroll( this, event, originalMethod )
+                            !( event.get_state() & Clutter.ModifierType.SHIFT_MASK ) )
+                            return Me.workspaceManager._handleSkippingWorkspaceScroll( this, event, originalMethod )
                         return originalMethod.call( this, event )
                     }
             )
+
+            // The keys that switch to the workspace on the left or right also skip the workspaces without windows
+            for ( const name of SKIPPING_KEYBINDINGS )
+                Main.wm.setCustomKeybindingHandler( name, Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+                    this._onSkippingKeybinding.bind( this ) )
 
             this.loadDefaults = true
             this.noUpdate = false
@@ -76,6 +85,9 @@ export class WorkspaceManager {
             this.switchToWorkspace( 0 )
             this._workspaceUpdate( true )
             this.injectionHandler.destroy()
+            for ( const name of SKIPPING_KEYBINDINGS )
+                Main.wm.setCustomKeybindingHandler( name, Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+                    Main.wm._showWorkspaceSwitcher.bind( Main.wm ) )
             this.signals.destroy()
             this.worksetLabel?.destroy()
             this.worksetLabel = null
@@ -116,7 +128,21 @@ export class WorkspaceManager {
         } catch ( e ) { dev.log( e ) }
     }
     /**
-     * Switches to the next workspace with windows in the scroll direction, for Shift + scroll.
+     * Finds the next workspace with windows, going around from the last workspace to the first one.
+     * @param {number} step - 1 for the next workspaces, -1 for the previous ones
+     * @returns {number} The index of the workspace, or -1 if no other workspace has windows
+     */
+    _nextWorkspaceWithWindows( step ) {
+        const count = Me.gWorkspaceManager.get_n_workspaces()
+        const activeIndex = Me.gWorkspaceManager.get_active_workspace_index()
+        for ( let i = 1; i < count; i++ ) {
+            const index = ( ( activeIndex + step * i ) % count + count ) % count
+            if ( this.getWorkspaceWindows( index )?.length ) return index
+        }
+        return -1
+    }
+
+    /**
      * Same as WindowManager.handleWorkspaceScroll(), but skips the workspaces without windows,
      * and goes around from the last workspace to the first one.
      * @param {object} wm - Main.wm
@@ -124,7 +150,7 @@ export class WorkspaceManager {
      * @param {Function} originalMethod - The original WindowManager.handleWorkspaceScroll()
      * @returns {boolean} Clutter.EVENT_STOP or Clutter.EVENT_PROPAGATE
      */
-    _handleShiftWorkspaceScroll( wm, event, originalMethod ) {
+    _handleSkippingWorkspaceScroll( wm, event, originalMethod ) {
         try {
             if ( !wm._canScroll ) return Clutter.EVENT_PROPAGATE
 
@@ -139,16 +165,8 @@ export class WorkspaceManager {
             default: return originalMethod.call( wm, event )
             }
 
-            // Circular: after the last workspace with windows comes the first one, and the other way around
-            const count = Me.gWorkspaceManager.get_n_workspaces()
-            const activeIndex = Me.gWorkspaceManager.get_active_workspace_index()
-            for ( let i = 1; i < count; i++ ) {
-                const index = ( ( activeIndex + step * i ) % count + count ) % count
-                if ( this.getWorkspaceWindows( index ).length ) {
-                    wm.actionMoveWorkspace( Me.gWorkspaceManager.get_workspace_by_index( index ) )
-                    break
-                }
-            }
+            const index = this._nextWorkspaceWithWindows( step )
+            if ( index >= 0 ) wm.actionMoveWorkspace( Me.gWorkspaceManager.get_workspace_by_index( index ) )
 
             // Same throttle as WindowManager.handleWorkspaceScroll()
             wm._canScroll = false
@@ -161,6 +179,40 @@ export class WorkspaceManager {
             dev.log( e )
             return originalMethod.call( wm, event )
         }
+    }
+
+    /**
+     * Handler of the keys that switch to the workspace on the left or right: goes to the next workspace
+     * with windows, and shows the workspace switcher popup as GNOME does.
+     * @param {Meta.Display} display - The display
+     * @param {Meta.Window} window - The focused window
+     * @param {Meta.KeyBinding} binding - The key binding
+     */
+    _onSkippingKeybinding( display, window, binding ) {
+        try {
+            if ( !Main.sessionMode.hasWorkspaces || Me.gWorkspaceManager.n_workspaces === 1 ) return
+            // In a vertical layout, left and right do nothing, as in GNOME
+            if ( Me.gWorkspaceManager.layout_rows === -1 ) return
+
+            const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL
+            const left = binding.get_name().endsWith( "-left" )
+            const index = this._nextWorkspaceWithWindows( left !== rtl ? -1 : 1 )
+            if ( index < 0 ) return
+            Main.wm.actionMoveWorkspace( Me.gWorkspaceManager.get_workspace_by_index( index ) )
+
+            if ( !Main.overview.visible ) {
+                if ( !Main.wm._workspaceSwitcherPopup ) {
+                    Main.wm._workspaceTracker.blockUpdates()
+                    Main.wm._workspaceSwitcherPopup = new workspaceSwitcherPopup.WorkspaceSwitcherPopup()
+                    Main.wm._workspaceSwitcherPopup.connect( "destroy", () => {
+                        Main.wm._workspaceTracker.unblockUpdates()
+                        Main.wm._workspaceSwitcherPopup = null
+                        Main.wm._isWorkspacePrepended = false
+                    } )
+                }
+                Main.wm._workspaceSwitcherPopup.display( index )
+            }
+        } catch ( e ) { dev.log( e ) }
     }
     _workspaceUpdate( destroyClean = false ) {
         if ( this.noUpdate ) return
