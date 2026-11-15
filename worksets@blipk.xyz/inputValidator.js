@@ -188,6 +188,15 @@ export class InputValidator {
         return PATH_TRAVERSAL_PATTERN.test( value )
     }
 
+    /**
+     * Checks a text color for the panel label.
+     * @param {string} color - The color
+     * @returns {boolean} True for a "#rrggbb" color
+     */
+    static isValidLabelColor ( color ) {
+        return typeof color === "string" && LABEL_COLOR_PATTERN.test( color )
+    }
+
     // --- Workset Name Validation (S3) ---
 
     static validateWorksetName ( name, fallback = "" ) {
@@ -474,7 +483,7 @@ export class InputValidator {
             : []
 
         // LabelColor -- optional
-        sanitized.LabelColor = typeof workset.LabelColor === "string" && LABEL_COLOR_PATTERN.test( workset.LabelColor )
+        sanitized.LabelColor = InputValidator.isValidLabelColor( workset.LabelColor )
             ? workset.LabelColor
             : ""
 

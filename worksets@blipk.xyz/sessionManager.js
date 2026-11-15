@@ -51,6 +51,9 @@ import * as panelIndicator from "./panelIndicator.js"
 import * as workspaceManager from "./workspaceManager.js"
 import * as workspaceView from "./workspaceView.js"
 
+// Label of the text color entry in the workset editor
+const LABEL_COLOR_TEXT = "Text color"
+
 const wallPaperOptions = [
     { enum: "NONE", icon: "window-close-symbolic" },
     { enum: "WALLPAPER", icon: "open-menu-symbolic" },
@@ -1020,29 +1023,12 @@ export class SessionManager {
         try {
             let editable = {}
             Object.assign( editable, worksetIn )
-            let workSpaceOptions = { Workspace0: false, Workspace1: false, Workspace2: false, Workspace3: false, Workspace4: false }
-            let workSpaceOptions2 = { Workspace5: false, Workspace6: false, Workspace7: false, Workspace8: false, Workspace9: false }
-            utils.forEachEntry( this.workspaceMaps, function ( workspaceMapKey, workspaceMapValues, i ) {
-                try {
-                    if ( workspaceMapValues.defaultWorkset == worksetIn.WorksetName ) {
-                        if ( workSpaceOptions[workspaceMapKey] != undefined ) workSpaceOptions[workspaceMapKey] = true
-                        if ( workSpaceOptions2[workspaceMapKey] != undefined ) workSpaceOptions2[workspaceMapKey] = true
-                    }
-                } catch ( e ) { dev.log( e ) }
-            }, this )
-
-            editable.workSpaceOptionsLabel = "Null"
-            editable.workSpaceOptions = workSpaceOptions
-            editable.workSpaceOptions2 = workSpaceOptions2
-            let workspaceOptionsEditables = [{ Workspace0: "First", Workspace1: "Second", Workspace2: "Third", Workspace3: "Fourth", Workspace4: "Fifth" }]
-            let workspaceOptionsEditables2 = [{ Workspace5: "Sixth", Workspace6: "Seventh", Workspace7: "Eighth", Workspace8: "Ninth", Workspace9: "Tenth" }]
+            editable.LabelColor = worksetIn.LabelColor || ""
 
             let editables = [
                 { WorksetName: "Name" },
+                { LabelColor: LABEL_COLOR_TEXT },
                 { BackgroundImage: " ", hidden: true },
-                { workSpaceOptionsLabel: "Opens on this workspaces automatically (select only one):", labelOnly: true },
-                { workSpaceOptions: " ", subObjectEditableProperties: workspaceOptionsEditables },
-                { workSpaceOptions2: " ", subObjectEditableProperties: workspaceOptionsEditables2 }
             ]
             let buttonStyles = [{ label: "Cancel", key: Clutter.KEY_Escape, action: function () { this.returnObject = false, this.close( true ) } },
                 { label: "Done", default: true }]
@@ -1057,17 +1043,14 @@ export class SessionManager {
                     returnObject.WorksetName, worksetIn.WorksetName
                 )
 
-                // Update workspace maps - this currently overrides any previous worksets assigned to the workspace
-                Object.assign( returnObject.workSpaceOptions, returnObject.workSpaceOptions2 )
-                utils.forEachEntry( returnObject.workSpaceOptions, function ( workSpaceOptionsKey, workSpaceOptionsValue, i ) {
-                    if ( this.workspaceMaps[workSpaceOptionsKey] == undefined )
-                        Object.assign( this.workspaceMaps, { [workSpaceOptionsKey]: { "defaultWorkset": "", "currentWorkset": "" } } )
-
-                    if ( workSpaceOptionsValue == true )
-                        this.workspaceMaps[workSpaceOptionsKey].defaultWorkset = returnObject.WorksetName
-                    else if ( workSpaceOptionsValue == false && this.workspaceMaps[workSpaceOptionsKey].defaultWorkset == returnObject.WorksetName )
-                        this.workspaceMaps[workSpaceOptionsKey].defaultWorkset = ""
-                }, this )
+                // Text color of the panel label: keep the previous color when the new one is not valid
+                const labelColor = returnObject.LabelColor.trim()
+                if ( labelColor === "" || inputValidator.InputValidator.isValidLabelColor( labelColor ) ) {
+                    returnObject.LabelColor = labelColor
+                } else {
+                    returnObject.LabelColor = worksetIn.LabelColor || ""
+                    uiUtils.showUserNotification( "Text color '" + labelColor + "' is not a #rrggbb color, it was not changed." )
+                }
 
                 // Update the name on the maps if it has changed
                 utils.forEachEntry( this.workspaceMaps, function ( workspaceMapKey, workspaceMapValues ) {
@@ -1084,6 +1067,7 @@ export class SessionManager {
                         if ( this.activeSession.Default == this.Worksets[worksetIndex].WorksetName )
                             this.activeSession.Default = returnObject.WorksetName
                         this.Worksets[worksetIndex].WorksetName = returnObject.WorksetName
+                        this.Worksets[worksetIndex].LabelColor = returnObject.LabelColor
                     }
                 }, this )
 
@@ -1091,6 +1075,7 @@ export class SessionManager {
                 Me.workspaceManager.loadDefaultWorksets()
                 uiUtils.showUserNotification( "Changes saved." )
             }, editable, editables, buttonStyles )
+
         } catch ( e ) { dev.log( e ) }
     }
     deleteWorkset( workset ) {
