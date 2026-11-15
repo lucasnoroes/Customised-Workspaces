@@ -45,6 +45,7 @@ import * as dev from "./dev.js"
 import * as utils from "./utils.js"
 import * as uiUtils from "./lib/ui/uiUtils.js"
 import * as dialogs from "./lib/ui/dialogs.js"
+import * as colorPicker from "./lib/ui/colorPicker.js"
 import * as fileUtils from "./fileUtils.js"
 import * as inputValidator from "./inputValidator.js"
 import * as panelIndicator from "./panelIndicator.js"
@@ -1076,6 +1077,12 @@ export class SessionManager {
                 uiUtils.showUserNotification( "Changes saved." )
             }, editable, editables, buttonStyles )
 
+            // Color grid below the text color entry
+            const colorBox = editObjectChooseDialog._propertyBoxes.find( box => box?._propertyBoxMessage?.text === LABEL_COLOR_TEXT )
+            if ( colorBox?._propertyBoxEditorElement )
+                editObjectChooseDialog.contentLayout.insert_child_above(
+                    colorPicker.createColorPicker( colorBox._propertyBoxEditorElement, "Panel color" ), colorBox
+                )
         } catch ( e ) { dev.log( e ) }
     }
     deleteWorkset( workset ) {

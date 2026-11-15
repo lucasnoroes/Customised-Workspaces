@@ -182,3 +182,25 @@ entry:indeterminate {
 .worksets-details-panel-start {
     margin-right: 6px;
 }
+
+.worksets-color-picker {
+    margin: 6px 0 12px 0;
+}
+.worksets-color-swatch {
+    width: 18px;
+    height: 18px;
+    margin: 1px;
+    border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.3);
+}
+/* Inset strokes, so that the swatch and its row keep their size */
+.worksets-color-swatch:hover,
+.worksets-color-swatch:focus {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8);
+}
+.worksets-color-swatch:checked {
+    box-shadow: inset 0 0 0 3px #ffffff;
+}
+.worksets-color-clear {
+    margin-top: 8px;
+}
