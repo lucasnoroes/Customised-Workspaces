@@ -704,7 +704,10 @@ export var WorksetsIndicator = GObject.registerClass( {
             viewArea.lastOpen = menuItem
 
             // Background info
-            menuItem.bgMenuButton = new popupMenu.PopupBaseMenuItem( { style_class: "bg-display" } )
+            // The hover color of the wallpaper buttons contrasts with the theme
+            menuItem.bgMenuButton = new popupMenu.PopupBaseMenuItem( {
+                style_class: "bg-display " + ( Me.session.isDarkMode ? "bg-display-dark" : "bg-display-light" )
+            } )
             menuItem.bgMenuButton.content_gravity = Clutter.ContentGravity.RESIZE_ASPECT
             const [img, error] = uiUtils.setImage(
                 menuItem.bgMenuButton,

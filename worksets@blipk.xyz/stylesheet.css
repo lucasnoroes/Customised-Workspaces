@@ -159,13 +159,18 @@ entry:indeterminate {
     min-width: 320px;
     background-color: rgba(255, 255, 255, 0);
 }
-.bg-display:focus {
-    color: black;
+.bg-display:focus,
+.bg-display:hover {
     background-color: rgba(255, 255, 255, 0.1);
 }
-.bg-display:hover {
-    color: black;
-    background-color: rgba(255, 255, 255, 0.1);
+/* Wallpaper buttons on hover: light in the dark theme, dark in the light theme */
+.bg-display-dark:focus,
+.bg-display-dark:hover {
+    color: #ffffff;
+}
+.bg-display-light:focus,
+.bg-display-light:hover {
+    color: #000000;
 }
 .worksets-workspace-label {
     font-weight: bold;
