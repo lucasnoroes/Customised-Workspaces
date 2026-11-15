@@ -421,50 +421,12 @@ export var WorksetsIndicator = GObject.registerClass( {
             menuItem.worksetIndex = worksetIndex
             menuItem.label.text = menuItem.workset.WorksetName
 
-            // Create iconbuttons on MenuItem
+            // The default, edit and engage buttons are in the details panel, see _addWorksetDetailsButtons()
             let activeIndex = Me.session.getWorksetActiveIndex( menuItem.workset )
-            let icondefault_nameuri = ( Me.session.activeSession.Default == menuItem.workset.WorksetName ) ?
-                "starred-symbolic" : ["non-starred-symbolic", "starred-symbolic"]
-            let iconOpenNew_nameuri = ( activeIndex > -1 ) ? "window-close-symbolic" : "window-new-symbolic"
             let iconOpenHere_nameuri = ( activeIndex > -1 ) ? "view-reveal-symbolic" : "go-jump-symbolic"
-            let openCloseCommand = () => {
-                ( activeIndex > -1 )
-                    ? Me.session.closeWorkset( menuItem.workset )
-                    : Me.session.displayWorkset( menuItem.workset, true )
-
-                this._refreshMenu()
-                Me.workspaceViewManager.refreshOverview()
-            }
-
-            let openCloseMsg = ( activeIndex > -1 )
-                ? "Disengage '" + menuItem.workset.WorksetName + "'"
-                : "Load '" + menuItem.workset.WorksetName + "' in a new workspace"
             let viewOpenMessage = ( activeIndex > -1 )
                 ? "Switch to '" + menuItem.workset.WorksetName + "'"
                 : "Load '" + menuItem.workset.WorksetName + "' in this workspace"
-            uiUtils.createIconButton(
-                menuItem, icondefault_nameuri,
-                () => {
-                    Me.session.setDefaultWorkset( menuItem.workset )
-                    this._refreshMenu()
-                    Me.workspaceViewManager.refreshOverview()
-                },
-                true, { msg: "Set '" + menuItem.workset.WorksetName + "' as the default" }
-            )
-            uiUtils.createIconButton(
-                menuItem, "document-edit-symbolic",
-                () => {
-                    Me.session.editWorkset( menuItem.workset )
-                    this._refreshMenu()
-                },
-                {}, { msg: "Edit '" + menuItem.workset.WorksetName + "'" }
-            )
-            uiUtils.createIconButton( menuItem, iconOpenNew_nameuri, openCloseCommand, {}, { msg: openCloseMsg } )
-            // uiUtils.createIconButton(
-            //     menuItem, iconOpenHere_nameuri,
-            //     () => {Me.session.displayWorkset(menuItem.workset); this._refreshMenu();},
-            //     {}, {msg: viewOpenMessage}
-            // );
 
             //Decorate with indicator if active
             menuItem.favAppsMenuItems = []
@@ -596,6 +558,64 @@ export var WorksetsIndicator = GObject.registerClass( {
             Me.workspaceViewManager.refreshOverview()
         } catch ( e ) { dev.log( e ) }
     }
+    /**
+     * Adds the default, edit and engage or disengage buttons of a workset to the header of its details panel.
+     * @param {PopupSubMenuMenuItem} menuItem - The menu item of the workset
+     */
+    _addWorksetDetailsButtons( menuItem ) {
+        const workset = menuItem.workset
+        const header = menuItem.worksetPopupMenu
+        const isDefault = Me.session.activeSession.Default == workset.WorksetName
+        const isEngaged = Me.session.getWorksetActiveIndex( workset ) > -1
+
+        uiUtils.createIconButton(
+            header, isDefault ? "starred-symbolic" : ["non-starred-symbolic", "starred-symbolic"],
+            () => this._applyWorksetDetailsAction( workset, () => Me.session.setDefaultWorkset( workset ) ),
+            true, { msg: "Set '" + workset.WorksetName + "' as the default" }
+        )
+        uiUtils.createIconButton(
+            header, "document-edit-symbolic",
+            () => {
+                this._destroyWorksetDetails()
+                Me.session.editWorkset( workset )
+                this._refreshMenu()
+            },
+            {}, { msg: "Edit '" + workset.WorksetName + "'" }
+        )
+        uiUtils.createIconButton(
+            header, isEngaged ? "window-close-symbolic" : "window-new-symbolic",
+            () => this._applyWorksetDetailsAction( workset, () => {
+                isEngaged ? Me.session.closeWorkset( workset ) : Me.session.displayWorkset( workset, true )
+            } ),
+            {}, { msg: isEngaged ? "Disengage '" + workset.WorksetName + "'" : "Load '" + workset.WorksetName + "' in a new workspace" }
+        )
+    }
+    /**
+     * Runs an action on a workset from its details panel, then rebuilds the menu and opens the details again,
+     * so that the buttons show the new state.
+     * @param {object} workset - The workset
+     * @param {Function} action - The action
+     */
+    _applyWorksetDetailsAction( workset, action ) {
+        try {
+            action()
+            this._destroyWorksetDetails()
+            this._refreshMenu()
+            Me.workspaceViewManager.refreshOverview()
+            const menuItem = this._worksetMenuItemsGetAll().find( item => item.workset?.WorksetName === workset.WorksetName )
+            if ( menuItem ) this._worksetSubMenuRefresh( menuItem )
+        } catch ( e ) { dev.log( e ) }
+    }
+    /** Removes the details panel content at once, without the close animation. */
+    _destroyWorksetDetails() {
+        this.popUpMenus.forEach( pm => {
+            pm.menuItem.isShowing = false
+            pm.menuItem.worksetPopupMenu = null
+            pm.destroy()
+        } )
+        this.popUpMenus = []
+        this._updateDetailsPanel()
+    }
     _worksetSubMenuRefresh( menuItem ) {
         try {
             if ( !menuItem.isShowing ) menuItem.isShowing = false
@@ -615,7 +635,7 @@ export var WorksetsIndicator = GObject.registerClass( {
             Me.worksetsIndicator.popUpMenus = []
 
             // Area for object info
-            menuItem.worksetPopupMenu = new popupMenu.PopupSubMenuMenuItem( "Details for '" + menuItem.workset.WorksetName + "'", true )
+            menuItem.worksetPopupMenu = new popupMenu.PopupSubMenuMenuItem( menuItem.workset.WorksetName, true )
             menuItem.worksetPopupMenu.icon.icon_name = "org.gnome.tweaks"
             menuItem.worksetPopupMenu.actor.add_style_class_name( "panel-menu" )
             menuItem.worksetPopupMenu.menuItem = menuItem
@@ -666,6 +686,7 @@ export var WorksetsIndicator = GObject.registerClass( {
                 //menuItem.worksetPopupMenu.menu.bye();
                 //return Clutter.EVENT_STOP;
             } )
+            this._addWorksetDetailsButtons( menuItem )
             uiUtils.createIconButton(
                 menuItem.worksetPopupMenu, "document-save-symbolic",
                 () => {
