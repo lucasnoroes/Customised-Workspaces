@@ -57,6 +57,9 @@ const VALID_BACKGROUND_STYLES = [
     "NONE", "WALLPAPER", "CENTERED", "SCALED", "ZOOM", "STRETCHED", "SPANNED"
 ]
 
+// Color of the workset name in the panel label: "#rrggbb", or empty for the panel text color
+const LABEL_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/
+
 // Valid workspace map keys
 const VALID_WORKSPACE_KEYS = [
     "Workspace0",
@@ -79,7 +82,8 @@ const WORKSET_ALLOWED_KEYS = new Set( [
     "BackgroundImageDark",
     "BackgroundStyle",
     "BackgroundStyleDark",
-    "FavApps"
+    "FavApps",
+    "LabelColor"
 ] )
 const FAVAPP_ALLOWED_KEYS = new Set( ["name", "displayName", "icon", "exec"] )
 const BOOLEAN_OPTION_KEYS = [
@@ -468,6 +472,11 @@ export class InputValidator {
         sanitized.FavApps = Array.isArray( workset.FavApps )
             ? InputValidator.validateFavAppsArray( workset.FavApps )
             : []
+
+        // LabelColor -- optional
+        sanitized.LabelColor = typeof workset.LabelColor === "string" && LABEL_COLOR_PATTERN.test( workset.LabelColor )
+            ? workset.LabelColor
+            : ""
 
         return sanitized
     }

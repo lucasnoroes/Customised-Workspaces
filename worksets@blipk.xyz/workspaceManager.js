@@ -108,7 +108,9 @@ export class WorkspaceManager {
             if ( !this.worksetLabel ) return
             const index = Me.gWorkspaceManager.get_active_workspace_index()
             const name = Me.session.workspaceMaps["Workspace" + index]?.currentWorkset ?? ""
+            const workset = Me.session.Worksets.find( w => w.WorksetName === name )
             this.worksetLabel.text = name
+            this.worksetLabel.style = workset?.LabelColor ? `color: ${workset.LabelColor};` : null
             this.worksetLabel.visible = name !== ""
         } catch ( e ) { dev.log( e ) }
     }
