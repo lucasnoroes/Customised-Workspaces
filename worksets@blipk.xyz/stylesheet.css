@@ -228,3 +228,13 @@ entry:indeterminate {
     border: 2px solid #ffffff;
     box-shadow: 0 0 2px 0 rgba(0, 0, 0, 0.8);
 }
+
+/* Workspace labels below the thumbnails of the overview */
+.worksets-thumbnails-with-labels {
+    padding-bottom: 26px;
+}
+.worksets-thumbnail-label {
+    text-align: center;
+    font-size: 0.85em;
+    padding: 1px 4px;
+}

@@ -27,6 +27,9 @@
 // External imports
 import St from "gi://St"
 import GLib from "gi://GLib"
+import GObject from "gi://GObject"
+import Meta from "gi://Meta"
+import Pango from "gi://Pango"
 import Clutter from "gi://Clutter"
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js"
@@ -47,6 +50,34 @@ import * as compat from "./compat.js"
 import * as utils from "./utils.js"
 import * as uiUtils from "./lib/ui/uiUtils.js"
 import * as worksetBackgrounds from "./worksetBackgrounds.js"
+
+// Space between a workspace thumbnail and its label, in pixels
+const THUMBNAIL_LABEL_GAP = 4
+// Style class of the thumbnails box that leaves room below the thumbnails for their labels
+const THUMBNAILS_WITH_LABELS_CLASS = "worksets-thumbnails-with-labels"
+const THUMBNAIL_SCALE_FACTOR = 2 // Thumbnails are this many times the GNOME size
+const THUMBNAIL_LABELS_SPACE = 26 // Room below the thumbnails for their labels, as in the stylesheet
+
+/**
+ * Layout of a workspace thumbnail with a label: the children keep their fixed places,
+ * and the label goes below the thumbnail, as wide as it.
+ */
+const ThumbnailLabelLayout = GObject.registerClass(
+    class ThumbnailLabelLayout extends Clutter.FixedLayout {
+        _init( label ) {
+            super._init()
+            this._label = label
+        }
+
+        vfunc_allocate( container, box ) {
+            super.vfunc_allocate( container, box )
+            const width = box.get_width()
+            const [, height] = this._label.get_preferred_height( width )
+            const y1 = box.get_height() + THUMBNAIL_LABEL_GAP
+            this._label.allocate( new Clutter.ActorBox( { x1: 0, y1, x2: width, y2: y1 + height } ) )
+        }
+    }
+)
 
 export class WorkspaceViewManager {
     constructor() {
@@ -251,6 +282,12 @@ export class WorkspaceViewManager {
             this.clearWorksetBackgrounds()
             this.backgrounds.destroy()
             this.thumbnailBoxes.forEach( thumbnailBox => this._removeThumbnailLabel( thumbnailBox ) )
+            this.thumbnailsBox?.remove_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
+            this._stopCenteringThumbnails()
+            if ( this.thumbnailsBox ) {
+                this.thumbnailsBox._maxThumbnailScale = workspaceThumbnail.MAX_THUMBNAIL_SCALE
+                this.thumbnailsBox.queue_relayout()
+            }
             this.wsvWorkspaces.forEach( view => this._removeOverlay( view ) )
             for ( const trackedActors of [this.gsWorkspaces, this.wsGroups] ) {
                 for ( const [actor, destroyId] of trackedActors )
@@ -369,29 +406,23 @@ export class WorkspaceViewManager {
             try {
                 const wallpaperManagementDisabled = this._wallpaperManagementDisabled
 
+                // Room below the thumbnails for their labels
+                const showThumbnailLabels = Me.session.activeSession.Options.ShowOverlayThumbnailLabels
+                if ( showThumbnailLabels )
+                    this.thumbnailsBox?.add_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
+                else
+                    this.thumbnailsBox?.remove_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
+                this._setThumbnailScale( showThumbnailLabels )
+
                 this.thumbnailBoxes.forEach( ( thumbnailBox, i ) => {
                     // Find active workset for thumbnailbox
                     thumbnailBox._workset = this._worksetForWorkspace( i )
 
-                    // Thumbnail label
-                    if ( ( !Me.session.activeSession.Options.ShowOverlayThumbnailLabels || !thumbnailBox._workset ) && thumbnailBox.worksetLabel ) {
-                        // P35: Guard remove_child with parent check
-                        if ( thumbnailBox.worksetLabel.get_parent() === thumbnailBox )
-                            thumbnailBox.remove_child( thumbnailBox.worksetLabel )
-                    }
-
-                    if ( thumbnailBox._workset && Me.session.activeSession.Options.ShowOverlayThumbnailLabels ) {
-                        thumbnailBox.worksetLabel ||= new St.Label( {
-                            style_class : "workspace-preview-label",
-                            x_align     : Clutter.ActorAlign.END, x_expand    : false,
-                            y_align     : Clutter.ActorAlign.END, y_expand    : false,
-                        } )
-                        thumbnailBox.worksetLabel.set_text( thumbnailBox._workset.WorksetName )
-
-                        // P35: Only add_child if not already a child
-                        if ( !thumbnailBox.worksetLabel.get_parent() )
-                            thumbnailBox.add_child( thumbnailBox.worksetLabel )
-                    }
+                    // Thumbnail label, below the thumbnail
+                    if ( thumbnailBox._workset && Me.session.activeSession.Options.ShowOverlayThumbnailLabels )
+                        this._showThumbnailLabel( thumbnailBox, thumbnailBox._workset.WorksetName )
+                    else
+                        this._removeThumbnailLabel( thumbnailBox )
 
                     // Thumbnail background. GNOME does not show wallpapers in the thumbnails, so the actor is our own.
                     // Do not show wallpapers in the overview when wallpaper management is disabled (#70)
@@ -431,9 +462,94 @@ export class WorkspaceViewManager {
         } catch ( e ) { dev.log( e ) }
     }
 
+    /**
+     * Shows a label below a workspace thumbnail. The thumbnail clips its children to its allocation,
+     * so the clip moves to the scaled view of the workspace, and the label goes below the thumbnail.
+     * @param {WorkspaceThumbnail} thumbnailBox - The thumbnail
+     * @param {string} text - The label text
+     */
+    _showThumbnailLabel( thumbnailBox, text ) {
+        if ( !thumbnailBox.worksetLabel ) {
+            const label = new St.Label( { style_class: "workspace-preview-label worksets-thumbnail-label" } )
+            label.clutter_text.ellipsize = Pango.EllipsizeMode.END
+            thumbnailBox.worksetLabel = label
+            thumbnailBox.add_child( label )
+            thumbnailBox.clip_to_allocation = false
+            thumbnailBox._viewport.clip_to_allocation = true
+
+            // Place the label below the thumbnail on each allocation
+            thumbnailBox._worksetPreviousLayout = thumbnailBox.layout_manager
+            thumbnailBox.layout_manager = new ThumbnailLabelLayout( label )
+        }
+        thumbnailBox.worksetLabel.set_text( text )
+    }
+    /**
+     * Makes the thumbnails bigger than in GNOME. The overview limits the height of the thumbnails box
+     * to this scale of its height, so the scale also has room for the labels below the thumbnails.
+     * @param {boolean} withLabels - Whether the thumbnails show labels below them
+     */
+    _setThumbnailScale( withLabels ) {
+        if ( !this.thumbnailsBox ) return
+        const screenHeight = Main.layoutManager.primaryMonitor?.height || global.stage.height
+        const labelsScale = withLabels && screenHeight ? THUMBNAIL_LABELS_SPACE / screenHeight : 0
+        const scale = workspaceThumbnail.MAX_THUMBNAIL_SCALE * THUMBNAIL_SCALE_FACTOR + labelsScale
+        this._centerThumbnailsOnAllocation()
+        if ( this.thumbnailsBox._maxThumbnailScale === scale ) return
+        this.thumbnailsBox._maxThumbnailScale = scale
+        this.thumbnailsBox.queue_relayout()
+    }
+
+    /**
+     * GNOME centers the thumbnails as if the box had the width that it asks for. When the thumbnails
+     * do not fit in that width, they move to the right, so after each allocation the row moves back
+     * to the center of the box.
+     */
+    _centerThumbnailsOnAllocation() {
+        const box = this.thumbnailsBox
+        if ( !box || this._centeredThumbnailsBox === box ) return
+        this._stopCenteringThumbnails()
+        this._centeredThumbnailsBox = box
+        this._thumbnailsAllocationId = box.connect( "notify::allocation", () => {
+            if ( this._centerThumbnailsLater ) return
+            this._centerThumbnailsLater = global.compositor.get_laters().add( Meta.LaterType.BEFORE_REDRAW, () => {
+                this._centerThumbnailsLater = 0
+                this._centerThumbnails( box )
+                return GLib.SOURCE_REMOVE
+            } )
+        } )
+        this._centerThumbnails( box )
+    }
+    _centerThumbnails( box ) {
+        try {
+            const thumbnails = box._thumbnails ?? []
+            if ( !box.has_allocation() || !thumbnails.length ) return
+            const [width, height] = box.get_size()
+            const contentBox = box.get_theme_node().get_content_box( new Clutter.ActorBox( { x1: 0, y1: 0, x2: width, y2: height } ) )
+            const x1 = Math.min( ...thumbnails.map( thumbnail => thumbnail.x ) )
+            const x2 = Math.max( ...thumbnails.map( thumbnail => thumbnail.x + thumbnail.width ) )
+            box.translation_x = Math.round( ( contentBox.x1 + contentBox.x2 ) / 2 - ( x1 + x2 ) / 2 )
+        } catch ( e ) { dev.log( e ) }
+    }
+    _stopCenteringThumbnails() {
+        const box = this._centeredThumbnailsBox
+        if ( this._centerThumbnailsLater ) {
+            global.compositor.get_laters().remove( this._centerThumbnailsLater )
+            this._centerThumbnailsLater = 0
+        }
+        if ( box && this._thumbnailsAllocationId ) box.disconnect( this._thumbnailsAllocationId )
+        if ( box ) box.translation_x = 0
+        this._thumbnailsAllocationId = 0
+        this._centeredThumbnailsBox = null
+    }
+
     _removeThumbnailLabel( thumbnailBox ) {
-        thumbnailBox.worksetLabel?.destroy()
+        if ( !thumbnailBox.worksetLabel ) return
+        thumbnailBox.layout_manager = thumbnailBox._worksetPreviousLayout ?? new Clutter.FixedLayout()
+        thumbnailBox._worksetPreviousLayout = null
+        thumbnailBox.worksetLabel.destroy()
         thumbnailBox.worksetLabel = null
+        thumbnailBox.clip_to_allocation = true
+        if ( thumbnailBox._viewport ) thumbnailBox._viewport.clip_to_allocation = false
     }
 
     _removeOverlay( view ) {
