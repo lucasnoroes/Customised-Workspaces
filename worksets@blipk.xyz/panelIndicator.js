@@ -190,6 +190,16 @@ export var WorksetsIndicator = GObject.registerClass( {
         } )
         this.optionsMenuItems.push( addToAllMenuItem )
         this.optionsMenuItem.menu.addMenuItem( addToAllMenuItem )
+
+        // And the opposite: remove an application from the favourites of every environment
+        const removeFromAllMenuItem = new popupMenu.PopupImageMenuItem( _( "Remove app from all environments" ), "list-remove-symbolic" )
+        removeFromAllMenuItem.connect( "activate", () => this._removeApplicationFromAllEnvironments() )
+        uiUtils.createTooltip( removeFromAllMenuItem, {
+            msg   : "Choose one of the favourite applications, to remove it from the favourites of all environments",
+            delay : 1400
+        } )
+        this.optionsMenuItems.push( removeFromAllMenuItem )
+        this.optionsMenuItem.menu.addMenuItem( removeFromAllMenuItem )
     }
 
     /**
@@ -198,6 +208,31 @@ export var WorksetsIndicator = GObject.registerClass( {
      */
     _addApplicationToAllEnvironments() {
         this._chooseApplication( ALL_ENVIRONMENTS_LABEL, ( favApp ) => this._promptForFavoritePosition( favApp ) )
+    }
+
+    /**
+     * Removes an application from the favourites of all environments. The chooser lists only
+     * the applications that are in the favourites of at least one environment.
+     */
+    _removeApplicationFromAllEnvironments() {
+        const worksets = Me.session.Worksets || []
+        const favourites = new Map()
+        worksets.forEach( ( workset ) => {
+            ( workset.FavApps || [] ).forEach( ( fav ) => {
+                if ( !fav?.name ) return
+                const entry = favourites.get( fav.name ) || { name: fav.name, displayName: fav.displayName || "", environments: 0 }
+                entry.environments++
+                favourites.set( fav.name, entry )
+            } )
+        } )
+        if ( !favourites.size ) {
+            uiUtils.showUserNotification( "No environment has favourite applications." )
+            return
+        }
+        const choices = JSON.stringify( { total: worksets.length, apps: [...favourites.values()] } )
+        this._chooseApplication(
+            ALL_ENVIRONMENTS_LABEL, ( favApp ) => Me.session.removeFavoriteFromAllWorksets( favApp ), ["-r", choices]
+        )
     }
 
     /**
@@ -255,11 +290,12 @@ export var WorksetsIndicator = GObject.registerClass( {
      * Opens the application chooser and gives the chosen application to a callback.
      * @param {string} targetName - Name that the chooser shows in "Will be added to '...' favourites"
      * @param {function({name: string, displayName: string, icon: string, exec: string}): void} onChosen - Called with the validated application
+     * @param {string[]} [extraArgs] - More arguments for the chooser, e.g. ["-r", choices] to choose a favourite to remove
      */
-    _chooseApplication( targetName, onChosen ) {
+    _chooseApplication( targetName, onChosen, extraArgs = [] ) {
         utils.spawnWithCallback(
             null,
-            [fileUtils.APP_CHOOSER_EXEC(), "-w", targetName],
+            [fileUtils.APP_CHOOSER_EXEC(), "-w", targetName, ...extraArgs],
             GLib.get_environ(),
             0,
             null,

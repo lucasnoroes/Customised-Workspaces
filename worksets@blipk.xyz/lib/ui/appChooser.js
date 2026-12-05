@@ -76,6 +76,8 @@ export class worksetsAppChooser {
         //GLib.set_application_name('worksets');
 
         this.WorksetName = ""
+        // With --remove: the applications to choose from, to remove one of them from the favourites
+        this.removeChoices = null
 
         // Extension
         const GioSSS = Gio.SettingsSchemaSource
@@ -104,7 +106,7 @@ export class worksetsAppChooser {
             application     : this.application
         } )
         this.dialog.add_button( "Cancel", Gtk.ResponseType.CANCEL )
-        this.dialog.add_button( "Select", Gtk.ResponseType.OK )
+        this.dialog.add_button( this.removeChoices ? "Remove" : "Select", Gtk.ResponseType.OK )
         this.dialog.set_default_response( Gtk.ResponseType.OK )
         this.dialog.set_response_sensitive( Gtk.ResponseType.OK, false )
         this.dialog.connect( "destroy", () => Gtk.main_quit() )
@@ -114,19 +116,24 @@ export class worksetsAppChooser {
         content.margin = 12
 
         const heading = new Gtk.Label( {
-            label  : "Will be added to '" + this.WorksetName + "' favourites",
+            label  : this.removeChoices
+                ? "Will be removed from '" + this.WorksetName + "' favourites"
+                : "Will be added to '" + this.WorksetName + "' favourites",
             xalign : 0,
             wrap   : true
         } )
         content.pack_start( heading, false, false, 0 )
 
-        this.searchEntry = new Gtk.SearchEntry( { placeholder_text: "Search applications and web apps" } )
+        this.searchEntry = new Gtk.SearchEntry( {
+            placeholder_text: this.removeChoices ? "Search favourite applications" : "Search applications and web apps"
+        } )
         content.pack_start( this.searchEntry, false, false, 0 )
 
         this.listBox = new Gtk.ListBox( { selection_mode: Gtk.SelectionMode.BROWSE, activate_on_single_click: false } )
         this.listBox.set_filter_func( row => !this._query || row._searchText.includes( this._query ) )
-        for ( const app of this._getApplications() )
-            this.listBox.add( this._buildRow( app ) )
+        const choices = this.removeChoices ? this._getRemoveChoices() : this._getApplications()
+        for ( const choice of choices )
+            this.listBox.add( this._buildRow( choice ) )
 
         const scrolled = new Gtk.ScrolledWindow( { hscrollbar_policy: Gtk.PolicyType.NEVER, vexpand: true } )
         scrolled.get_style_context().add_class( "frame" )
@@ -138,13 +145,11 @@ export class worksetsAppChooser {
         } )
         this.listBox.connect( "row-activated", () => this.dialog.response( Gtk.ResponseType.OK ) )
 
-        this.searchEntry.connect( "search-changed", () => {
-            this._query = this.searchEntry.get_text().trim().toLowerCase()
-            this.listBox.invalidate_filter()
-            this._selectFirstVisibleRow()
-        } )
-        // Enter on the search picks the selected (by default the first) match
+        this.searchEntry.connect( "search-changed", () => this._applySearch() )
+        // Enter on the search picks the selected (by default the first) match. The entry tells about
+        // the changes of the text a moment later, so the search is applied first, for the text typed until Enter.
         this.searchEntry.connect( "activate", () => {
+            this._applySearch()
             if ( this.listBox.get_selected_row() ) this.dialog.response( Gtk.ResponseType.OK )
         } )
         // Arrow down goes from the search to the list
@@ -178,7 +183,30 @@ export class worksetsAppChooser {
                 const name = app.get_display_name() || app.get_name() || app.get_id()
                 const webApp = this._webAppInfo( app )
                 const subtitle = webApp ? webApp : ( app.get_description() || "" )
-                return { app, name, subtitle }
+                return { id: app.get_id(), app, name, subtitle }
+            } )
+            .sort( ( a, b ) => a.name.localeCompare( b.name ) || a.subtitle.localeCompare( b.subtitle ) )
+    }
+
+    /**
+     * The favourite applications given with --remove, sorted by name, with how many environments have each one.
+     * An application that is no longer installed is listed too, with the name kept in the favourites.
+     */
+    _getRemoveChoices() {
+        const { apps, total } = this.removeChoices
+        return apps
+            .map( ( { name: id, displayName, environments } ) => {
+                let app = null
+                try {
+                    app = Gio.DesktopAppInfo.new( id )
+                } catch ( e ) { /* Not installed */ }
+                const name = app?.get_display_name() || app?.get_name() || displayName || id
+                const where = environments >= total
+                    ? `In all ${total} environments`
+                    : `In ${environments} of ${total} environments`
+                const details = app ? this._webAppInfo( app ) : "Not installed"
+                const subtitle = details ? `${where} · ${details}` : where
+                return { id, app, name, subtitle }
             } )
             .sort( ( a, b ) => a.name.localeCompare( b.name ) || a.subtitle.localeCompare( b.subtitle ) )
     }
@@ -248,14 +276,14 @@ export class worksetsAppChooser {
         return this._profileNames[configDir][profileDir] || null
     }
 
-    _buildRow( { app, name, subtitle } ) {
+    _buildRow( { id, app, name, subtitle } ) {
         const row = new Gtk.ListBoxRow()
-        row._app = app
-        row._searchText = [name, subtitle, app.get_id(), app.get_executable()]
+        row._choice = { id, app, name }
+        row._searchText = [name, subtitle, id, app?.get_executable()]
             .filter( Boolean ).join( " " ).toLowerCase()
 
         const box = new Gtk.Box( { orientation: Gtk.Orientation.HORIZONTAL, spacing: 12, margin: 6 } )
-        const icon = app.get_icon()
+        const icon = app?.get_icon()
             ? Gtk.Image.new_from_gicon( app.get_icon(), Gtk.IconSize.DND )
             : Gtk.Image.new_from_icon_name( "application-x-executable", Gtk.IconSize.DND )
         icon.pixel_size = 32
@@ -275,6 +303,14 @@ export class worksetsAppChooser {
         return row
     }
 
+    _applySearch() {
+        const query = this.searchEntry.get_text().trim().toLowerCase()
+        if ( query === this._query ) return
+        this._query = query
+        this.listBox.invalidate_filter()
+        this._selectFirstVisibleRow()
+    }
+
     _selectFirstVisibleRow() {
         const matches = row => !this._query || row._searchText.includes( this._query )
         const selected = this.listBox.get_selected_row()
@@ -289,19 +325,14 @@ export class worksetsAppChooser {
         this.dialog.present()
         this._selectFirstVisibleRow()
         if ( this.dialog.run() == Gtk.ResponseType.OK ) {
-            let app = this.listBox.get_selected_row()?._app
-            if ( app != null ) {
-                let id = app.get_id()
-                let name = app.get_name() || app.get_display_name() || "Unkown App Name"
-                let exec = app.get_commandline()
-                let icon = ""
-                if ( app.get_icon() ) icon = app.get_icon().to_string()
-
+            const choice = this.listBox.get_selected_row()?._choice
+            if ( choice ) {
+                const app = choice.app
                 let newFav = {
-                    "name"        : id,
-                    "displayName" : name,
-                    "icon"        : icon,
-                    "exec"        : exec
+                    "name"        : choice.id,
+                    "displayName" : app?.get_name() || app?.get_display_name() || choice.name || "Unkown App Name",
+                    "icon"        : app?.get_icon()?.to_string() || "",
+                    "exec"        : app?.get_commandline() || ""
                 }
                 print( JSON.stringify( newFav ) )
             }
@@ -327,6 +358,15 @@ export class worksetsAppChooser {
             _( "Default selected app" ),
             null
         )
+
+        this.application.add_main_option(
+            "remove",
+            "r".charCodeAt( 0 ),
+            GLib.OptionFlags.NONE,
+            GLib.OptionArg.STRING,
+            _( "Choose a favourite to remove, among these: JSON {total, apps: [{name, displayName, environments}]}" ),
+            null
+        )
     }
 
     vfunc_handle_local_options( application, options ) {
@@ -338,6 +378,19 @@ export class worksetsAppChooser {
 
             if ( options.contains( "workset" ) ) {
                 this.WorksetName = options.lookup_value( "workset", null ).unpack()
+            }
+
+            if ( options.contains( "remove" ) ) {
+                const parsed = JSON.parse( options.lookup_value( "remove", null ).unpack() )
+                const apps = ( Array.isArray( parsed?.apps ) ? parsed.apps : [] )
+                    .filter( app => typeof app?.name === "string" && app.name )
+                    .map( app => ( {
+                        name         : app.name,
+                        displayName  : typeof app.displayName === "string" ? app.displayName : "",
+                        environments : Number.isInteger( app.environments ) ? app.environments : 0
+                    } ) )
+                const total = Number.isInteger( parsed?.total ) ? parsed.total : 0
+                this.removeChoices = { apps, total }
             }
 
             this.application.register( null )

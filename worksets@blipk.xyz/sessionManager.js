@@ -348,6 +348,8 @@ export class SessionManager {
         // The hash of appChooser.js is not an option: it has to come from the schema of the installed version,
         // and saving it with the options would keep the hash of an older appChooser.js after an update
         const keys = Me.settings.list_keys().filter( key => key !== "appchooser-sha256" )
+        // Older versions saved it: go back to the value of the schema
+        Me.settings.reset( "appchooser-sha256" )
         keys.forEach( ( key ) => {
             const k = Me.settings.settings_schema.get_key( key )
             const defaultValue = k.get_default_value()
@@ -747,6 +749,32 @@ export class SessionManager {
             this.saveSession()
             this.setFavorites()
             uiUtils.showUserNotification( `'${favApp.displayName || favApp.name}' added to all environments.` )
+        } catch ( e ) { dev.log( e ) }
+    }
+    /**
+     * Removes an application from the favourites of all worksets.
+     * @param {{name: string, displayName: string}} favApp - The validated application
+     */
+    removeFavoriteFromAllWorksets( favApp ) {
+        try {
+            let removed = 0
+            this.Worksets.forEach( ( workset ) => {
+                const favApps = workset.FavApps || []
+                const kept = favApps.filter( fav => fav.name !== favApp.name )
+                if ( kept.length === favApps.length ) return
+                workset.FavApps = kept
+                removed++
+            } )
+            const appName = favApp.displayName || favApp.name
+            if ( !removed ) {
+                uiUtils.showUserNotification( `'${appName}' is not in the favourites of any environment.` )
+                return
+            }
+            this.saveSession()
+            this.setFavorites()
+            uiUtils.showUserNotification(
+                `'${appName}' removed from ${removed === 1 ? "1 environment" : removed + " environments"}.`
+            )
         } catch ( e ) { dev.log( e ) }
     }
     removeFavorite( workset, appid ) {

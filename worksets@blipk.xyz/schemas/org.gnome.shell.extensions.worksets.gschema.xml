@@ -87,7 +87,7 @@
       <description>Contains the information on the extensions session.</description>
     </key>
     <key name="appchooser-sha256" type="s">
-      <default>"0a2283fa92f8351f4717b1431c24afa4c3956383db596fbc4d4098fee5b7736c"</default>
+      <default>"2144c3dbd412c65472bf4e865f7e05d6c59179b7bbdd952028ef907b7d8854f8"</default>
       <summary>appChooser.js SHA256 hash</summary>
       <description>SHA256 hash of lib/ui/appChooser.js for integrity verification. Updated automatically by _update-appchooser-hash.sh during packaging.</description>
     </key>
