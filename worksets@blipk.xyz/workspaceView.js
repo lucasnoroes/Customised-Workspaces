@@ -57,8 +57,8 @@ const THUMBNAIL_LABEL_GAP = 4
 const THUMBNAILS_WITH_LABELS_CLASS = "worksets-thumbnails-with-labels"
 const EMPTY_THUMBNAIL_OPACITY = 90 // Opacity (0 to 255) of the thumbnails of workspaces without windows
 const THUMBNAIL_BADGE_MARGIN = 3 // Distance of the window count badge from the corner of the thumbnail
-const THUMBNAIL_SCALE_FACTOR = 2 // Thumbnails are this many times the GNOME size
-const THUMBNAIL_LABELS_SPACE = 26 // Room below the thumbnails for their labels, as in the stylesheet
+const THUMBNAILS_FIT_MARGIN = 2 // Pixels left free beside the thumbnails, against rounding
+const THUMBNAIL_MAX_SCALE = 0.2 // Largest thumbnails, as a part of the screen, when there are few workspaces
 
 /**
  * Layout of a workspace thumbnail with a label: the children keep their fixed places,
@@ -165,6 +165,10 @@ export class WorkspaceViewManager {
                 ( originalMethod ) =>
                     function ( start, count ) {
                         originalMethod.call( this, start, count )
+                        // Only the thumbnails of the primary monitor, in the overview controls. The other monitors
+                        // have their own boxes, which the overview makes again each time it opens.
+                        const primaryBox = Me.workspaceViewManager.overviewControls?._thumbnailsBox
+                        if ( primaryBox && this !== primaryBox ) return
                         Me.workspaceViewManager.thumbnailsBox = this
                         Me.workspaceViewManager.refreshOverview()
                     }
@@ -288,9 +292,10 @@ export class WorkspaceViewManager {
                 this._untrackThumbnailWindows( thumbnailBox )
             } )
             this.thumbnailsBox?.remove_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
-            this._stopCenteringThumbnails()
             if ( this.thumbnailsBox ) {
+                this._stopFixingThumbnailsOverflow()
                 this.thumbnailsBox._maxThumbnailScale = workspaceThumbnail.MAX_THUMBNAIL_SCALE
+                delete this.thumbnailsBox.maxThumbnailScale
                 this.thumbnailsBox.queue_relayout()
             }
             this.wsvWorkspaces.forEach( view => this._removeOverlay( view ) )
@@ -417,7 +422,7 @@ export class WorkspaceViewManager {
                     this.thumbnailsBox?.add_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
                 else
                     this.thumbnailsBox?.remove_style_class_name( THUMBNAILS_WITH_LABELS_CLASS )
-                this._setThumbnailScale( showThumbnailLabels )
+                this._setThumbnailScale()
 
                 this.thumbnailBoxes.forEach( ( thumbnailBox, i ) => {
                     // Find active workset for thumbnailbox
@@ -490,62 +495,103 @@ export class WorkspaceViewManager {
         thumbnailBox.worksetLabel.set_text( text )
     }
     /**
-     * Makes the thumbnails bigger than in GNOME. The overview limits the height of the thumbnails box
-     * to this scale of its height, so the scale also has room for the labels below the thumbnails.
-     * @param {boolean} withLabels - Whether the thumbnails show labels below them
+     * Makes the thumbnails as big as fits in the width of the overview.
      */
-    _setThumbnailScale( withLabels ) {
-        if ( !this.thumbnailsBox ) return
-        const screenHeight = Main.layoutManager.primaryMonitor?.height || global.stage.height
-        const labelsScale = withLabels && screenHeight ? THUMBNAIL_LABELS_SPACE / screenHeight : 0
-        const scale = workspaceThumbnail.MAX_THUMBNAIL_SCALE * THUMBNAIL_SCALE_FACTOR + labelsScale
-        this._centerThumbnailsOnAllocation()
-        if ( this.thumbnailsBox._maxThumbnailScale === scale ) return
-        this.thumbnailsBox._maxThumbnailScale = scale
-        this.thumbnailsBox.queue_relayout()
+    _setThumbnailScale() {
+        try {
+            const box = this.thumbnailsBox
+            if ( !box ) return
+            const monitor = Main.layoutManager.primaryMonitor
+            let scale = workspaceThumbnail.MAX_THUMBNAIL_SCALE
+
+            // The overview limits the height of the thumbnails box to maxThumbnailScale of its height, which would
+            // take the room of the labels and the padding from the thumbnails. Without that limit, the box has
+            // the height that it asks for, which already follows the width of the thumbnails.
+            if ( !Object.prototype.hasOwnProperty.call( box, "maxThumbnailScale" ) )
+                Object.defineProperty( box, "maxThumbnailScale", { get: () => 1, configurable: true } )
+
+            // The thumbnails take the whole width of the parent, which does not depend on the scale.
+            // They must not be wider: GNOME centers the thumbnails as if the box had the width that it asks for,
+            // so the last ones would be outside of the box, where clicks do not reach it.
+            const count = box._thumbnails?.length ?? 0
+            const portholeWidth = box._porthole?.width
+            const parent = box.get_parent()
+            const availableWidth = parent?.has_allocation() ? parent.width : monitor?.width
+            if ( count && portholeWidth && availableWidth ) {
+                const themeNode = box.get_theme_node()
+                const padding = themeNode.get_padding( St.Side.LEFT ) + themeNode.get_padding( St.Side.RIGHT ) +
+                    themeNode.get_border_width( St.Side.LEFT ) + themeNode.get_border_width( St.Side.RIGHT )
+                const spacing = themeNode.get_length( "spacing" ) * ( count - 1 )
+                const fitScale = ( availableWidth - padding - spacing - THUMBNAILS_FIT_MARGIN ) / ( count * portholeWidth )
+                if ( fitScale > 0 ) scale = Math.min( fitScale * ( this._thumbnailFitCorrection ?? 1 ), THUMBNAIL_MAX_SCALE )
+            }
+
+            this._fixThumbnailsOverflowOnAllocation()
+            if ( box._maxThumbnailScale === scale ) return
+            box._maxThumbnailScale = scale
+            box.queue_relayout()
+        } catch ( e ) { dev.log( e ) }
     }
 
     /**
-     * GNOME centers the thumbnails as if the box had the width that it asks for. When the thumbnails
-     * do not fit in that width, they move to the right, so after each allocation the row moves back
-     * to the center of the box.
+     * The width that the overview gives to the thumbnails box can be less than the width of its parent,
+     * for example with a dock. When the thumbnails do not fit, GNOME moves them to the right, past the box.
+     * After an allocation like that, the scale becomes the one of the thumbnails, which fit the box, and
+     * the correction is kept for the next times. The scale only goes down, so this does not repeat.
      */
-    _centerThumbnailsOnAllocation() {
+    _fixThumbnailsOverflowOnAllocation() {
         const box = this.thumbnailsBox
-        if ( !box || this._centeredThumbnailsBox === box ) return
-        this._stopCenteringThumbnails()
-        this._centeredThumbnailsBox = box
+        if ( !box || this._overflowCheckedBox === box ) return
+        this._stopFixingThumbnailsOverflow()
+        this._overflowCheckedBox = box
         this._thumbnailsAllocationId = box.connect( "notify::allocation", () => {
-            if ( this._centerThumbnailsLater ) return
-            this._centerThumbnailsLater = global.compositor.get_laters().add( Meta.LaterType.BEFORE_REDRAW, () => {
-                this._centerThumbnailsLater = 0
-                this._centerThumbnails( box )
+            if ( this._thumbnailsOverflowLater ) return
+            this._thumbnailsOverflowLater = global.compositor.get_laters().add( Meta.LaterType.BEFORE_REDRAW, () => {
+                this._thumbnailsOverflowLater = 0
+                this._fixThumbnailsOverflow( box )
                 return GLib.SOURCE_REMOVE
             } )
         } )
-        this._centerThumbnails( box )
+        // The overview makes a new box at times: forget this one when it goes
+        box.connect( "destroy", () => {
+            if ( this._overflowCheckedBox !== box ) return
+            this._thumbnailsAllocationId = 0
+            this._stopFixingThumbnailsOverflow()
+            if ( this.thumbnailsBox === box ) this.thumbnailsBox = null
+        } )
     }
-    _centerThumbnails( box ) {
+    _fixThumbnailsOverflow( box ) {
         try {
             const thumbnails = box._thumbnails ?? []
-            if ( !box.has_allocation() || !thumbnails.length ) return
+            const portholeWidth = box._porthole?.width
+            if ( !box.has_allocation() || !thumbnails.length || !portholeWidth ) return
             const [width, height] = box.get_size()
             const contentBox = box.get_theme_node().get_content_box( new Clutter.ActorBox( { x1: 0, y1: 0, x2: width, y2: height } ) )
             const x1 = Math.min( ...thumbnails.map( thumbnail => thumbnail.x ) )
             const x2 = Math.max( ...thumbnails.map( thumbnail => thumbnail.x + thumbnail.width ) )
-            box.translation_x = Math.round( ( contentBox.x1 + contentBox.x2 ) / 2 - ( x1 + x2 ) / 2 )
+            if ( x1 >= contentBox.x1 - THUMBNAILS_FIT_MARGIN && x2 <= contentBox.x2 + THUMBNAILS_FIT_MARGIN ) return
+
+            // The thumbnails have the scale that fits the box, but GNOME asked for a bigger one
+            const fittedScale = thumbnails[0].width / portholeWidth
+            if ( !( fittedScale > 0 ) || fittedScale >= box._maxThumbnailScale ) return
+            dev.log( "Thumbnails overflow the box, scale", box._maxThumbnailScale, "->", fittedScale )
+            this._thumbnailFitCorrection = ( this._thumbnailFitCorrection ?? 1 ) * fittedScale / box._maxThumbnailScale
+            box._maxThumbnailScale = fittedScale
+            box.queue_relayout()
         } catch ( e ) { dev.log( e ) }
     }
-    _stopCenteringThumbnails() {
-        const box = this._centeredThumbnailsBox
-        if ( this._centerThumbnailsLater ) {
-            global.compositor.get_laters().remove( this._centerThumbnailsLater )
-            this._centerThumbnailsLater = 0
+    _stopFixingThumbnailsOverflow() {
+        const box = this._overflowCheckedBox
+        if ( this._thumbnailsOverflowLater ) {
+            global.compositor.get_laters().remove( this._thumbnailsOverflowLater )
+            this._thumbnailsOverflowLater = 0
         }
-        if ( box && this._thumbnailsAllocationId ) box.disconnect( this._thumbnailsAllocationId )
-        if ( box ) box.translation_x = 0
+        // The overview may have destroyed the box already
+        if ( box && this._thumbnailsAllocationId ) {
+            try { box.disconnect( this._thumbnailsAllocationId ) } catch ( e ) { /* already destroyed */ }
+        }
         this._thumbnailsAllocationId = 0
-        this._centeredThumbnailsBox = null
+        this._overflowCheckedBox = null
     }
 
     /**
