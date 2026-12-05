@@ -345,7 +345,9 @@ export class SessionManager {
         this.optionsWatched = true
     }
     _initOptions() {
-        const keys = Me.settings.list_keys()
+        // The hash of appChooser.js is not an option: it has to come from the schema of the installed version,
+        // and saving it with the options would keep the hash of an older appChooser.js after an update
+        const keys = Me.settings.list_keys().filter( key => key !== "appchooser-sha256" )
         keys.forEach( ( key ) => {
             const k = Me.settings.settings_schema.get_key( key )
             const defaultValue = k.get_default_value()
